@@ -1,0 +1,56 @@
+"""Descriptive analysis of reviewed labels; never treats unknown as a miss."""
+from collections import defaultdict
+from math import sqrt
+
+
+def wilson(made, attempts):
+    if not attempts:
+        return None, None
+    z = 1.96
+    p = made / attempts
+    denom = 1 + z*z / attempts
+    center = (p + z*z / (2*attempts)) / denom
+    radius = z * sqrt(p*(1-p)/attempts + z*z/(4*attempts*attempts)) / denom
+    return max(0, center-radius), min(1, center+radius)
+
+
+def shot_summary(shots, possessions, group_by="player"):
+    if group_by not in ("player", "zone", "shot_type", "pressure", "value"):
+        raise ValueError("Unsupported grouping")
+    parents = {p["id"] for p in possessions if p["status"] != "excluded"}
+    groups = defaultdict(list)
+    for shot in shots:
+        if shot["status"] == "verified" and shot["possession_id"] in parents:
+            groups[str(shot[group_by])].append(shot)
+    output = []
+    for name, rows in sorted(groups.items()):
+        known = [s for s in rows if s["result"] in ("made", "missed")]
+        n = len(known)
+        made = sum(s["result"] == "made" for s in known)
+        points = sum(s["value"] for s in known if s["result"] == "made")
+        lo, hi = wilson(made, n)
+        output.append(dict(group=name, attempts=n, made=made, unknown_results=len(rows)-n,
+                           fg_pct=100*made/n if n else None, fg_points=points,
+                           fg_points_per_attempt=points/n if n else None,
+                           ci_low_pct=100*lo if lo is not None else None,
+                           ci_high_pct=100*hi if hi is not None else None))
+    return output
+
+
+def tactic_summary(possessions):
+    groups = defaultdict(list)
+    for p in possessions:
+        if p["status"] == "verified" and p["complete"] and p["points"] is not None:
+            groups[p["action"]].append(p)
+    return [dict(action=k, possessions=len(v), points=sum(p["points"] for p in v),
+                 points_per_possession=sum(p["points"] for p in v)/len(v),
+                 turnover_pct=100*sum(p["ending"] == "turnover" for p in v)/len(v))
+            for k, v in sorted(groups.items())]
+
+
+def quality(shots, possessions):
+    excluded_parents = {p["id"] for p in possessions if p["status"] == "excluded"}
+    return dict(shots_total=len(shots), shots_draft=sum(s["status"] == "draft" for s in shots),
+                shots_excluded=sum(s["status"] == "excluded" or s["possession_id"] in excluded_parents for s in shots),
+                possessions_total=len(possessions),
+                possessions_used=sum(p["status"] == "verified" and p["complete"] and p["points"] is not None for p in possessions))

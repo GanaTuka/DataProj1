@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mongolia-3x3"
+version = "0.1.0"
+description = "Human-verified women's 3x3 basketball video analysis"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+app = ["streamlit>=1.50,<2", "pandas>=2.2,<3", "opencv-python>=4.10,<5"]
+tracking = ["ultralytics>=8.3,<9"]
+
+[project.scripts]
+basket3x3 = "basket3x3.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["basket3x3*"]
