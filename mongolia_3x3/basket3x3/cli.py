@@ -17,6 +17,10 @@ def main():
     p = sub.add_parser("inspect"); p.add_argument("video")
     p = sub.add_parser("report"); p.add_argument("game_id")
     p = sub.add_parser("export"); p.add_argument("game_id"); p.add_argument("--out", default="outputs/export")
+    p = sub.add_parser("review-import")
+    p.add_argument("game_id"); p.add_argument("--possessions", required=True); p.add_argument("--shots", required=True)
+    p = sub.add_parser("review-queue"); p.add_argument("game_id")
+    p = sub.add_parser("validate"); p.add_argument("game_id")
     p = sub.add_parser("track")
     p.add_argument("video"); p.add_argument("--out", default="outputs/tracking")
     p.add_argument("--start", type=float, default=0); p.add_argument("--seconds", type=float, default=30)
@@ -40,6 +44,20 @@ def main():
                 result = {"synthetic_game": seed(store)}
             elif args.cmd == "games":
                 result = store.games()
+            elif args.cmd == "review-import":
+                from .review import import_csvs
+                result = import_csvs(store, args.game_id, args.possessions, args.shots)
+                if any(i['level']=='error' for i in result['issues']):
+                    print(json.dumps(result,indent=2,ensure_ascii=False))
+                    parser.exit(1,"CSV intake blocked; annotations preserved.\n")
+            elif args.cmd == "review-queue":
+                from .review import queue
+                result = queue(store,args.game_id)
+            elif args.cmd == "validate":
+                from .review import validate_bundle
+                result=validate_bundle(store.game(args.game_id),store.records(args.game_id,'possession'),store.records(args.game_id,'shot'))
+                if any(i['level']=='error' for i in result):
+                    print(json.dumps(result,indent=2,ensure_ascii=False));parser.exit(1,"Validation failed.\n")
             else:
                 bundle = store.export(args.game_id)
                 shots, poss = bundle["shots"], bundle["possessions"]
@@ -47,16 +65,18 @@ def main():
                     result = dict(game=bundle["game"], quality=quality(shots, poss),
                                   shooting=shot_summary(shots, poss), tactics=tactic_summary(poss))
                 else:
+                    from .review import validate_bundle
+                    issues=validate_bundle(bundle['game'],poss,shots)
+                    if any(i['level']=='error' for i in issues):
+                        raise ValueError('Export blocked: '+json.dumps(issues,ensure_ascii=False))
                     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
-                    if (out / "game.json").exists():
+                    if any((out / name).exists() for name in ("game.json", "shots.csv", "possessions.csv", "validation_report.json")):
                         raise ValueError("Export exists. Choose a new --out directory")
                     (out / "game.json").write_text(json.dumps(bundle, indent=2, ensure_ascii=False))
-                    for name in ("shots", "possessions"):
-                        rows = bundle[name]
-                        if rows:
-                            with (out / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
-                                writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-                                writer.writeheader(); writer.writerows(rows)
+                    (out / 'validation_report.json').write_text(json.dumps(issues,indent=2,ensure_ascii=False))
+                    from .review import csv_text
+                    for name,kind in (("shots","shot"),("possessions","possession")):
+                        (out / f"{name}.csv").write_text(csv_text(bundle[name],kind),encoding='utf-8')
                     result = {"export": str(out)}
         print(json.dumps(result, indent=2, ensure_ascii=False))
     except (ValueError, ImportError, OSError) as exc:

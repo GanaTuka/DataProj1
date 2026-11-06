@@ -68,11 +68,11 @@ def validate_record(kind, row, game):
         for field, options in (("zone", ZONES), ("shot_type", SHOT_TYPES),
                                ("pressure", PRESSURES), ("result", RESULTS)):
             choice(row.get(field), options, field)
-        if row.get("value") not in (1, 2) or isinstance(row.get("value"), bool):
+        if (row.get("value") not in (1, 2) or isinstance(row.get("value"), bool)) and not (row.get("value") is None and row["status"] == "draft"):
             raise ValueError("Field-goal value must be 1 or 2; free throws are separate")
-        if row["zone"] == "outside_arc" and row["value"] != 2:
+        if row.get("value") is not None and row["zone"] == "outside_arc" and row["value"] != 2:
             raise ValueError("Outside-arc field goals must have value 2")
-        if row["zone"] in ("near_basket", "inside_arc") and row["value"] != 1:
+        if row.get("value") is not None and row["zone"] in ("near_basket", "inside_arc") and row["value"] != 1:
             raise ValueError("Inside-arc field goals must have value 1")
         if row.get("shot_clock_s") is not None:
             number(row["shot_clock_s"], "shot_clock_s", 0, 12)

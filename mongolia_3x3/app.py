@@ -5,6 +5,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from basket3x3.store import Store
+from basket3x3.review_ui import second_pass
+from basket3x3.review import validate_bundle, csv_text
 from basket3x3.schema import STATUSES, ACTIONS, ENDINGS, ZONES, SHOT_TYPES, PRESSURES, RESULTS
 from basket3x3.analytics import shot_summary, tactic_summary, quality
 from basket3x3.video import inspect_video, frame_at
@@ -65,14 +67,14 @@ def possession_editor(store, game, rows):
         ending = pick("Possession ending", ENDINGS, old.get("ending", "unknown"), prefix+"ending")
         complete = st.checkbox("Entire possession observed, including resulting free throws", old.get("complete", False), key=prefix+"complete")
         points_known = st.checkbox("Total points known", old.get("points") is not None, key=prefix+"known")
-        points = st.number_input("Points including linked free throws", min_value=0, value=int(old.get("points") or 0), key=prefix+"points")
+        points = st.number_input("Points including linked free throws", min_value=0, value=None if old.get("points") is None else int(old["points"]), key=prefix+"points")
         status = pick("Review status", STATUSES, old.get("status", "draft"), prefix+"status")
         annotator = st.text_input("Annotator", old.get("annotator", ""), key=prefix+"who")
         notes = st.text_area("Notes / action sequence / uncertainty", old.get("notes", ""), key=prefix+"notes")
         submitted = st.form_submit_button("Save possession")
     if submitted:
         save_record(store, game["id"], "possession", dict(id=rid.strip(), start_s=start, end_s=end, action=action,
-                    ending=ending, complete=complete, points=points if points_known else None,
+                    ending=ending, complete=complete, points=points if points_known and points is not None else None,
                     status=status, annotator=annotator.strip(), notes=notes), old.get("revision", 0))
 
 
@@ -90,7 +92,7 @@ def shot_editor(store, game, shots, possessions):
         pid = pick("Linked possession", ids, old.get("possession_id", ids[0]), prefix+"pid")
         timestamp = st.number_input("Release: video seconds", min_value=0., value=float(old.get("video_s", 0)), key=prefix+"time")
         player = pick("Shooter", ["unknown"]+game["roster"], old.get("player", "unknown"), prefix+"player")
-        value = pick("Shot value", [1, 2], old.get("value", 1), prefix+"value")
+        value = pick("Shot value", [None, 1, 2], old.get("value"), prefix+"value")
         zone = pick("Court zone", ZONES, old.get("zone", "unknown"), prefix+"zone")
         shot_type = pick("Shot type", SHOT_TYPES, old.get("shot_type", "unknown"), prefix+"type")
         pressure = pick("Pressure at release", PRESSURES, old.get("pressure", "unknown"), prefix+"pressure")
@@ -101,8 +103,15 @@ def shot_editor(store, game, shots, possessions):
         status = pick("Review status", STATUSES, old.get("status", "draft"), prefix+"status")
         annotator = st.text_input("Annotator", old.get("annotator", ""), key=prefix+"who")
         notes = st.text_area("Notes", old.get("notes", ""), key=prefix+"notes")
+        evidence_observed = True
+        if not old and not game.get('synthetic'):
+            evidence_observed = st.checkbox('I observed this field-goal attempt in the original video at the release timestamp', key=prefix+'evidence')
+            st.caption('Describe the video evidence in Notes. A missing-shot queue flag is not evidence of an attempt.')
         submitted = st.form_submit_button("Save shot")
     if submitted:
+        if not old and not game.get('synthetic') and (not evidence_observed or not notes.strip()):
+            st.error('Review the original video and record evidence in Notes before creating a shot.')
+            return
         save_record(store, game["id"], "shot", dict(id=rid.strip(), possession_id=pid, video_s=timestamp, player=player,
                     value=value, zone=zone, shot_type=shot_type, pressure=pressure, result=result,
                     shot_clock_s=shot_clock if clock_known else None, game_clock=game_clock,
@@ -127,6 +136,7 @@ def main(store):
     shots, possessions = store.records(gid, "shot"), store.records(gid, "possession")
     review, analysis, export = st.tabs(["Review & annotate", "Analysis", "Export"])
     with review:
+        second_pass(store, game)
         path = Path(game.get("video_path") or "__no_video__")
         if path.is_file():
             t = st.number_input("Preview start: video seconds", min_value=0., max_value=float(game["duration_s"]), value=0., key=f"seek_{gid}")
@@ -164,10 +174,21 @@ def main(store):
             st.bar_chart(tactics.set_index("action")[["points_per_possession"]])
         st.caption("Only complete verified possessions. Points include entered free throws. These are associations, not causal rankings or automatic coaching prescriptions.")
     with export:
-        st.download_button("Download match JSON", json.dumps(store.export(gid), indent=2, ensure_ascii=False), file_name="match.json", mime="application/json")
-        for label, rows in (("shots", shots), ("possessions", possessions)):
-            st.download_button(f"Download {label} CSV", pd.DataFrame(rows).to_csv(index=False), file_name=f"{label}.csv", mime="text/csv")
-        st.info("Back up data/project.sqlite with the app closed to preserve all games and edit history. CSV/JSON exports contain current records only.")
+        issues=validate_bundle(game,possessions,shots)
+        errors=[i for i in issues if i['level']=='error']
+        if issues:st.dataframe(pd.DataFrame(issues),hide_index=True,width='stretch')
+        if errors:st.error('Export blocked: resolve validation errors before exporting annotations.')
+        else:st.success('IDs, timestamps, links and outcome consistency checked. Unknown labels remain unknown.')
+        st.download_button('Download validation report',json.dumps(issues,indent=2),file_name='validation_report.json',mime='application/json')
+        bundle=store.export(gid)
+        bundle['field_reviews']=store.field_reviews(gid)
+        bundle['suggestions']=store.suggestions(gid)
+        st.download_button("Download match JSON",json.dumps(bundle,indent=2,ensure_ascii=False),file_name="match.json",mime="application/json",disabled=bool(errors))
+        for label,rows,kind in (("shots",shots,'shot'),("possessions",possessions,'possession')):
+            st.download_button(f"Download {label} CSV",csv_text(rows,kind),file_name=f"{label}.csv",mime="text/csv",disabled=bool(errors))
+        st.download_button('Download field reviews and suggestions',json.dumps(dict(field_reviews=store.field_reviews(gid),suggestions=store.suggestions(gid)),indent=2,ensure_ascii=False),file_name='review_metadata.json',mime='application/json')
+        st.info('Downloads preserve IDs and blank points. Suggestions and evidence are separate from CSV labels and are included in JSON. Original files are never overwritten by downloads.')
+
 
 
 store = Store(os.environ.get("BASKET3X3_DB", "data/project.sqlite"))

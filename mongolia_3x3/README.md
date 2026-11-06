@@ -234,3 +234,66 @@ environment. After installation succeeds on your machine, capture it with
 Ultralytics/model weights and other dependencies retain their own license terms.
 Check these before redistribution or commercial deployment. No third-party code,
 match footage or model weights are redistributed in this archive.
+
+
+## Second-pass review
+
+The **Review & annotate** tab now starts with a time-ordered review queue and a
+**Next unresolved** button. It flags blank/unknown labels, incomplete possessions,
+fields awaiting second-pass confirmation, pending proposals, validation problems,
+and suspected missing shots. Suspected missing shots are possessions ending in
+`defensive_rebound` or `made_basket` without an active linked shot. These flags
+never create an attempt. Add an attempt through the existing editor only after
+observing it in the original video.
+
+Open **Use existing possession and shot CSVs** to validate/import the existing
+exports. Intake backs up both CSVs and the database under `outputs/backups/`,
+preserves literal IDs (including leading zeroes), keeps blank points as null,
+skips identical records, and rejects conflicts instead of overwriting labels.
+Imports are atomic. Invalid files produce a report and do not alter annotations.
+The original CSVs are never rewritten. Resolve label conflicts through the editor.
+
+For the selected queue item, **Play continuous review clip** decodes the entire
+possession plus three seconds before and after, clamped to the file boundaries.
+FFmpeg must be installed locally. Clips are cached in `outputs/review_clips/` and
+can be deleted to reclaim disk space. Playback includes 0.25×/0.5×/0.75×/1× speed,
+one-frame browser seeks, and an original-file timestamp display. Browser seeks
+can vary by codec; **Original-video frame stepping** decodes indexed source
+frames through OpenCV. Source frame times use frame index / reported FPS; use a
+constant-frame-rate source for reliable frame times. Do not replace the registered
+source with a trimmed or transcoded file after annotating.
+
+Under **Field-level review**, enter the original-file evidence interval, reviewer,
+and a concrete observation from continuous playback. Save a proposed label with
+source `AI` or `reviewer` separately from the current annotation. This version does
+not run an automatic video-language model or guess basketball labels from frames.
+It records proposals supplied after continuous review; source `AI` identifies
+AI-assisted observations. Keep unsupported fields unknown. The workflow requires
+an explicit reviewer attestation that continuous footage was reviewed.
+
+A human can confirm the existing field, explicitly keep an unknown/incomplete
+field, or accept/reject a pending proposal. Acceptance checks the original record
+revision, validates the changed annotation, writes revision/audit history, and
+leaves record status **draft**. It never marks a record verified. Old or concurrent
+proposals must be reviewed again. Unknown fields stay in the unresolved count even
+after choosing Keep unknown. Record-level verification remains a separate manual
+decision in the original editor.
+
+Evidence, field decisions and proposal statuses persist in separate SQLite tables.
+They are exported in match JSON and in `review_metadata.json`; annotation CSVs
+contain only current labels. Downloads and CLI exports validate IDs, duplicate
+rows/events, finite timestamps, possession links, and scoring inconsistencies.
+Errors block annotation export; warnings (including missing-shot candidates)
+remain visible for review. Unknown labels and blank points are valid unresolved
+data, never replaced with zero. A validation report can always be downloaded.
+Scoreboard OCR is not enabled; unreadable clocks remain blank and clock labels can
+be proposed through the same evidence-backed review form.
+
+```bash
+python -m basket3x3.cli review-import MGL_VS_US_WOMAN_2025_QUARTERFINAL \
+  --possessions outputs/video_review/possessions.csv \
+  --shots outputs/video_review/shots.csv
+python -m basket3x3.cli review-queue MGL_VS_US_WOMAN_2025_QUARTERFINAL
+python -m basket3x3.cli validate MGL_VS_US_WOMAN_2025_QUARTERFINAL
+python -m unittest discover -s tests -v
+```
