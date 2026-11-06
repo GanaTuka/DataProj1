@@ -39,8 +39,48 @@ The demo has invented players and outcomes, prominently marked SYNTHETIC.
 Select "Register a local match" to begin real work. The app never downloads a match.
 Do not start by registering a highlight reel.
 
-For Windows, activate with `.venv\Scripts\activate` in cmd.exe instead.
-Use `python` in place of `python3` if that is your installed command.
+## Windows quick start (PowerShell or Command Prompt)
+
+Install Python 3.10 or newer (3.11/3.12 recommended), including the Python
+launcher. Extract or clone the project, then open a terminal in the
+`mongolia_3x3` folder containing `app.py` and `pyproject.toml`.
+For example, use `cd "C:\Users\YourName\Downloads\mongolia_3x3_starter\mongolia_3x3"`.
+
+The following commands work in both PowerShell and Command Prompt. They call the
+virtual environment directly, so activation and PowerShell execution-policy
+changes are unnecessary:
+
+```text
+py -3 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -e ".[app]"
+.venv\Scripts\python.exe -m basket3x3.cli demo
+.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+```
+
+Open http://127.0.0.1:8501 in your browser. Keep the terminal open while using the
+dashboard; press **Ctrl+C** there to stop it. The demo is synthetic. To analyze a
+real match, register the local video and verified roster in the dashboard. Use a
+Windows video path, such as `C:\Users\YourName\Videos\match.mp4`; paths saved on
+another computer must point to a file on this computer.
+
+To start the dashboard again later, open a terminal in the same project folder
+and run only:
+
+```text
+.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+```
+
+If `py` is unavailable but `python --version` reports Python 3.10 or newer, use
+`python -m venv .venv` for the first command. Create a new `.venv` on Windows rather
+than copying a Linux virtual environment. If port 8501 is occupied, append
+`--server.port 8502` and open http://127.0.0.1:8502.
+
+For continuous second-pass clips, install FFmpeg separately, add its `bin` folder
+to Windows PATH, reopen the terminal, and check `ffmpeg -version`. CUDA is not
+required for the annotation dashboard; see the optional tracking section for GPU
+setup.
+
 
 ## First real match
 
