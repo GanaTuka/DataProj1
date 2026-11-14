@@ -1,4 +1,4 @@
-# Mongolia Women's 3x3 · Video Analysis Starter
+# Mongolian 3x3 · Video Analysis Starter
 
 A runnable local code base for manually verified shooting and offensive-possession
 analysis, with optional YOLO person tracking. Version 0.1 — research foundation.
