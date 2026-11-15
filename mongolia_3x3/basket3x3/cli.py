@@ -21,6 +21,14 @@ def main():
     p.add_argument("game_id"); p.add_argument("--possessions", required=True); p.add_argument("--shots", required=True)
     p = sub.add_parser("review-queue"); p.add_argument("game_id")
     p = sub.add_parser("validate"); p.add_argument("game_id")
+    p = sub.add_parser('prepare-media');p.add_argument('game_id')
+    p.add_argument('--start',type=float,required=True);p.add_argument('--end',type=float,required=True)
+    p.add_argument('--event',type=float,action='append',default=[])
+    p.add_argument('--out',default='outputs/prepared_media')
+    p = sub.add_parser('analyze');p.add_argument('game_id');p.add_argument('possession_id')
+    p.add_argument('--context',type=float,default=3);p.add_argument('--coarse-fps',type=float,default=1)
+    p.add_argument('--dense-fps',type=float,default=12);p.add_argument('--max-frames',type=int,default=192)
+    p = sub.add_parser('evaluate');p.add_argument('--split',choices=['tuning','held_out'],default='held_out')
     p = sub.add_parser("track")
     p.add_argument("video"); p.add_argument("--out", default="outputs/tracking")
     p.add_argument("--start", type=float, default=0); p.add_argument("--seconds", type=float, default=30)
@@ -37,7 +45,21 @@ def main():
             result = track(args.video, args.out, args.start, args.seconds, args.model, args.device, args.imgsz)
         else:
             store = Store(args.db)
-            if args.cmd == "init":
+            if args.cmd == 'prepare-media':
+                from .inference import Sampling,frame_packet
+                from .video import review_clip
+                game=store.game(args.game_id)
+                if not 0<=args.start<args.end<=game['duration_s']:raise ValueError('Invalid original-video interval')
+                if Path(args.out).exists():raise ValueError('Output exists; choose a new --out directory')
+                result=frame_packet(game['video_path'],args.start,args.end,Sampling(),args.event,out=args.out)
+                result['review_clip']=str(review_clip(game['video_path'],args.start,args.end))
+            elif args.cmd == 'analyze':
+                from .inference import Sampling,analyze_possession
+                result=analyze_possession(store,args.game_id,args.possession_id,Sampling(context_s=args.context,coarse_fps=args.coarse_fps,dense_fps=args.dense_fps,max_frames=args.max_frames))
+            elif args.cmd == 'evaluate':
+                from .evaluation import evaluate
+                result=evaluate(store,args.split)
+            elif args.cmd == "init":
                 result = {"database": args.db}
             elif args.cmd == "demo":
                 from .demo import seed

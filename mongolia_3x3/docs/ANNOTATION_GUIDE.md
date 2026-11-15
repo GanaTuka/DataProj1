@@ -1,4 +1,4 @@
-# Annotation guide · version 0.1
+# Annotation guide · version 0.2
 
 Scope: selected team's offensive possessions, one women's national-team match at a time.
 Record actual roster identity from a reliable match source. Never assume a track ID
@@ -43,16 +43,41 @@ to the team's agreed coding convention; otherwise other and explain.
 
 ## Primary action
 
-A possession can contain multiple actions. Version 0.1 records ONE primary action:
-the final identifiable action creating the terminal shot, foul, or turnover.
-Write the earlier sequence in notes. Do not claim sequence mining from this label.
+Use `primary_action` for the action directly creating the final shot or decisive
+advantage. Legacy `action` is preserved and read only as a fallback. Keep a
+chronological `action_sequence` with timestamps so a single label does not erase
+an earlier screen, reset or retreat dribble.
 
-- on_ball_screen: a teammate sets a screen affecting the ball handler's defender.
-- handoff: close transfer of the ball to a moving teammate as the attacking action.
-- cut: off-ball movement into a receiving/scoring opportunity.
-- isolation: direct ball-handler attack without a directly involved screen/handoff/cut.
-- other: visible action not represented by these labels; describe it.
-- unknown: the action cannot be determined; not equivalent to isolation.
+- `isolation`: individual attack during the shot/advantage-creating phase without
+  a teammate screen directly creating that advantage. Ball ownership, long
+  dribbling or no screen visible in one frame are insufficient.
+- `on_ball_screen`: a teammate establishes screening position in the on-ball
+  defender's path and the handler uses it for an advantage. Contact is optional.
+  A nearby teammate or a switch alone is insufficient evidence.
+- `handoff`, `cut`, `other`: existing supported tactics remain available. Preserve
+  the original label; do not silently translate unsupported categories.
+- `unknown`: required movement is obscured, between frames or otherwise ambiguous.
+
+Screen then immediate pull-up means `on_ball_screen` plus `pull_up`. An isolated
+attack then pull-up means `isolation` plus `pull_up` when the full motion supports
+both. Screen then recovered defense, clear reset and independent attack may be
+`isolation` only if the reset and attack are visible; preserve the earlier screen
+in `action_sequence`. Screen, switch, immediate attack preserves screen involvement;
+flag ambiguous primary-action choices for review.
+
+`dribble_move` is independent of shot type and can be stored on possessions too:
+
+- `step_back`: visible backward step/hop creates separation before the shot.
+  Camera movement, an in-air fadeaway and a retreating defender do not establish it.
+- `pull_back_dribble`: the handler retreats while keeping the dribble alive,
+  creating space or resetting. It need not involve a shot. An isolated retreat
+  followed by a renewed drive can retain `isolation`; label the actual finish
+  separately.
+- `other`, `unknown`: preserve unsupported motion descriptions or missing evidence.
+
+A step-back can also be a pull-up jumper. Never force these into exclusive labels.
+Review the whole possession with temporal context; a release frame cannot establish
+screen use or isolation. Required movements missed by sampling must stay unknown.
 
 ## Field-goal attempt
 
@@ -66,7 +91,7 @@ uncertain attempts before verifying. Record disallowed shots as excluded.
 - outside_arc: beyond the arc, worth two points.
 - unknown: location unclear; verify value separately or keep the entire shot draft.
 - catch_and_shoot: jump shot following a catch with no intervening dribble.
-- pull_up: jump shot following the shooter's dribble.
+- pull_up: visible dribble -> gather -> upward shooting motion -> release. A complete stop or same-position landing is unnecessary.
 - layup: close running finish; use other for dunks, hooks or unsupported categories.
 
 Pressure is an observational category, not a metric distance:
@@ -98,3 +123,5 @@ Always show counts. Wilson intervals are simple descriptive binomial intervals;
 they do not account for within-game dependence or opponent effects. Use game-level
 resampling or hierarchical methods in a later research analysis. Split evaluation
 by whole game, not randomly by adjacent frames. No causal claims from these summaries.
+
+Implementation, schema migration and evaluation: [ACCURACY_WORKFLOW.md](ACCURACY_WORKFLOW.md).

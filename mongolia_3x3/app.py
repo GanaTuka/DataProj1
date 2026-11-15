@@ -4,12 +4,15 @@ import os
 from pathlib import Path
 import pandas as pd
 import streamlit as st
+from basket3x3.config import load_local_environment
 from basket3x3.store import Store
 from basket3x3.review_ui import second_pass
 from basket3x3.review import validate_bundle, csv_text
-from basket3x3.schema import STATUSES, ACTIONS, ENDINGS, ZONES, SHOT_TYPES, PRESSURES, RESULTS
+from basket3x3.schema import DRIBBLE_MOVES, primary_action, STATUSES, ACTIONS, ENDINGS, ZONES, SHOT_TYPES, PRESSURES, RESULTS
 from basket3x3.analytics import shot_summary, tactic_summary, quality
 from basket3x3.video import inspect_video, frame_at
+
+load_local_environment()
 
 st.set_page_config(page_title="Mongolia 3x3 · Video Lab", layout="wide")
 
@@ -20,7 +23,7 @@ def pick(label, options, value, key):
 
 def save_record(store, gid, kind, row, rev):
     try:
-        store.save(gid, kind, row, rev)
+        store.save(gid, kind, dict(next((r for r in store.records(gid,kind) if r["id"]==row["id"]), {}), **row), rev)
     except ValueError as exc:
         st.error(str(exc))
     else:
@@ -37,6 +40,7 @@ def register(store):
             team = st.text_input("Selected team", "Mongolia Women")
             opponent = st.text_input("Opponent")
             roster = st.text_area("Roster: one player label per line", placeholder="Jersey number — player name")
+            roster_pending = st.checkbox("Roster not yet confirmed (keep identities unknown)")
             path = st.text_input("Local video path", placeholder="/home/you/Videos/match.mp4")
             source = st.text_input("Source URL (provenance only)")
             submitted = st.form_submit_button("Register match")
@@ -45,7 +49,7 @@ def register(store):
                 meta = inspect_video(path)
                 store.add_game(dict(id=gid.strip(), title=title.strip(), team=team.strip(), opponent=opponent.strip(),
                                     roster=[v.strip() for v in roster.splitlines() if v.strip()], video_path=meta["path"],
-                                    source_url=source.strip(), duration_s=meta["duration_s"], video_metadata=meta, synthetic=False))
+                                    source_url=source.strip(), roster_pending=roster_pending, duration_s=meta["duration_s"], video_metadata=meta, synthetic=False))
                 st.session_state["game_id"] = gid.strip()
                 st.rerun()
             except (ValueError, OSError) as exc:
@@ -63,9 +67,13 @@ def possession_editor(store, game, rows):
         left, right = st.columns(2)
         start = left.number_input("Start: video seconds", min_value=0., value=float(old.get("start_s", 0)), key=prefix+"start")
         end = right.number_input("End: video seconds", min_value=0., value=float(old.get("end_s", 10)), key=prefix+"end")
-        action = pick("Primary action", ACTIONS, old.get("action", "unknown"), prefix+"action")
+        action = pick("Primary action", ACTIONS, primary_action(old), prefix+"action")
+        sequence = st.text_area("Action sequence (chronological)", old.get('action_sequence',''), key=prefix+'sequence')
+        move = pick('Dribble move', DRIBBLE_MOVES, old.get('dribble_move','unknown'), prefix+'move')
         ending = pick("Possession ending", ENDINGS, old.get("ending", "unknown"), prefix+"ending")
-        complete = st.checkbox("Entire possession observed, including resulting free throws", old.get("complete", False), key=prefix+"complete")
+        complete_label = pick("Possession completeness (including resulting free throws)", ['unknown','incomplete','complete'],
+                              {None:'unknown',False:'incomplete',True:'complete'}[old.get('complete')], prefix+'complete')
+        complete = {'unknown':None,'incomplete':False,'complete':True}[complete_label]
         points_known = st.checkbox("Total points known", old.get("points") is not None, key=prefix+"known")
         points = st.number_input("Points including linked free throws", min_value=0, value=None if old.get("points") is None else int(old["points"]), key=prefix+"points")
         status = pick("Review status", STATUSES, old.get("status", "draft"), prefix+"status")
@@ -73,7 +81,7 @@ def possession_editor(store, game, rows):
         notes = st.text_area("Notes / action sequence / uncertainty", old.get("notes", ""), key=prefix+"notes")
         submitted = st.form_submit_button("Save possession")
     if submitted:
-        save_record(store, game["id"], "possession", dict(id=rid.strip(), start_s=start, end_s=end, action=action,
+        save_record(store, game["id"], "possession", dict(id=rid.strip(), start_s=start, end_s=end, action=old.get("action",action), primary_action=action, action_sequence=sequence, dribble_move=move,
                     ending=ending, complete=complete, points=points if points_known and points is not None else None,
                     status=status, annotator=annotator.strip(), notes=notes), old.get("revision", 0))
 
@@ -95,6 +103,7 @@ def shot_editor(store, game, shots, possessions):
         value = pick("Shot value", [None, 1, 2], old.get("value"), prefix+"value")
         zone = pick("Court zone", ZONES, old.get("zone", "unknown"), prefix+"zone")
         shot_type = pick("Shot type", SHOT_TYPES, old.get("shot_type", "unknown"), prefix+"type")
+        move = pick('Dribble move', DRIBBLE_MOVES, old.get('dribble_move','unknown'), prefix+'move')
         pressure = pick("Pressure at release", PRESSURES, old.get("pressure", "unknown"), prefix+"pressure")
         result = pick("Outcome", RESULTS, old.get("result", "unknown"), prefix+"result")
         clock_known = st.checkbox("Shot clock readable", old.get("shot_clock_s") is not None, key=prefix+"clock_known")
@@ -113,7 +122,7 @@ def shot_editor(store, game, shots, possessions):
             st.error('Review the original video and record evidence in Notes before creating a shot.')
             return
         save_record(store, game["id"], "shot", dict(id=rid.strip(), possession_id=pid, video_s=timestamp, player=player,
-                    value=value, zone=zone, shot_type=shot_type, pressure=pressure, result=result,
+                    value=value, zone=zone, shot_type=shot_type, dribble_move=move, pressure=pressure, result=result,
                     shot_clock_s=shot_clock if clock_known else None, game_clock=game_clock,
                     status=status, annotator=annotator.strip(), notes=notes), old.get("revision", 0))
 
@@ -157,7 +166,7 @@ def main(store):
         st.dataframe(pd.DataFrame(shots), width="stretch")
     with analysis:
         st.write("Coverage", quality(shots, possessions))
-        group = st.selectbox("Group shots by", ["player", "zone", "shot_type", "pressure", "value"])
+        group = st.selectbox("Group shots by", ["player", "zone", "shot_type", "dribble_move", "pressure", "value"])
         summary = pd.DataFrame(shot_summary(shots, possessions, group))
         if summary.empty:
             st.info("No verified shots to analyze yet.")
@@ -186,7 +195,7 @@ def main(store):
         st.download_button("Download match JSON",json.dumps(bundle,indent=2,ensure_ascii=False),file_name="match.json",mime="application/json",disabled=bool(errors))
         for label,rows,kind in (("shots",shots,'shot'),("possessions",possessions,'possession')):
             st.download_button(f"Download {label} CSV",csv_text(rows,kind),file_name=f"{label}.csv",mime="text/csv",disabled=bool(errors))
-        st.download_button('Download field reviews and suggestions',json.dumps(dict(field_reviews=store.field_reviews(gid),suggestions=store.suggestions(gid)),indent=2,ensure_ascii=False),file_name='review_metadata.json',mime='application/json')
+        st.download_button('Download field reviews and suggestions',json.dumps({k:v for k,v in bundle.items() if k not in ('game','shots','possessions')},indent=2,ensure_ascii=False),file_name='review_metadata.json',mime='application/json')
         st.info('Downloads preserve IDs and blank points. Suggestions and evidence are separate from CSV labels and are included in JSON. Original files are never overwritten by downloads.')
 
 

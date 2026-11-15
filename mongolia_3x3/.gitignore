@@ -7,3 +7,7 @@ data/videos/*
 outputs/*
 !data/videos/.gitkeep
 !outputs/.gitkeep
+
+.env
+.env.*
+!.env.example

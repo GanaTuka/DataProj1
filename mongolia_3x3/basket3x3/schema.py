@@ -3,6 +3,13 @@ import math
 
 STATUSES = ("draft", "verified", "excluded")
 ACTIONS = ("unknown", "isolation", "on_ball_screen", "handoff", "cut", "other")
+DRIBBLE_MOVES = ("unknown", "pull_back_dribble", "step_back", "other")
+
+
+def primary_action(row):
+    return row.get("primary_action", row.get("action", "unknown"))
+
+
 ZONES = ("unknown", "near_basket", "inside_arc", "outside_arc")
 SHOT_TYPES = ("unknown", "layup", "catch_and_shoot", "pull_up", "other")
 PRESSURES = ("unknown", "open", "contested", "heavily_contested")
@@ -33,7 +40,7 @@ def validate_game(game):
     if game["team"] == game["opponent"]:
         raise ValueError("Team and opponent must differ")
     number(game.get("duration_s"), "duration_s", 0.01)
-    if not isinstance(game.get("roster"), list) or not game["roster"]:
+    if not isinstance(game.get("roster"), list) or (not game["roster"] and not game.get("roster_pending")):
         raise ValueError("Provide the selected team's roster as a list of player labels")
     for player in game["roster"]:
         text(player, "player")
@@ -45,20 +52,30 @@ def validate_record(kind, row, game):
     text(row.get("id"), "id")
     choice(row.get("status"), STATUSES, "status")
     text(row.get("annotator"), "annotator")
+    for field in ('score_before','score_after'):
+        if row.get(field) is not None:
+            number(row[field],field)
+            if int(row[field])!=row[field]:raise ValueError('Score readings must be whole numbers')
+    if 'replay_of' in row and not isinstance(row['replay_of'],str):raise ValueError('replay_of must be an ID string')
+    if 'live_status' in row:choice(row['live_status'], ('unknown','live','replay','interrupted'), 'live_status')
+    if 'dribble_move' in row:
+        choice(row['dribble_move'], DRIBBLE_MOVES, 'dribble_move')
+    if 'action_sequence' in row and not isinstance(row['action_sequence'], str):
+        raise ValueError('action_sequence must be chronological descriptive text')
     if kind == "possession":
         number(row.get("start_s"), "start_s", 0, game["duration_s"])
         number(row.get("end_s"), "end_s", 0, game["duration_s"])
         if row["end_s"] <= row["start_s"]:
             raise ValueError("Possession end must follow start")
-        choice(row.get("action"), ACTIONS, "action")
+        choice(primary_action(row), ACTIONS, "primary_action")
         choice(row.get("ending"), ENDINGS, "ending")
-        if type(row.get("complete")) is not bool:
+        if row.get("complete") is not None and type(row.get("complete")) is not bool:
             raise ValueError("complete must be true/false")
         if row.get("points") is not None:
             number(row["points"], "points")
             if int(row["points"]) != row["points"]:
                 raise ValueError("Points must be whole numbers")
-        if row["status"] == "verified" and row["complete"]:
+        if row["status"] == "verified" and row.get("complete") is True:
             if row.get("points") is None or row["ending"] == "unknown":
                 raise ValueError("A complete verified possession needs points and ending")
     elif kind == "shot":
@@ -74,6 +91,9 @@ def validate_record(kind, row, game):
             raise ValueError("Outside-arc field goals must have value 2")
         if row.get("value") is not None and row["zone"] in ("near_basket", "inside_arc") and row["value"] != 1:
             raise ValueError("Inside-arc field goals must have value 1")
+        if row.get('game_clock'):
+            from .review import valid_clock
+            if not valid_clock(row['game_clock']):raise ValueError('Invalid game clock')
         if row.get("shot_clock_s") is not None:
             number(row["shot_clock_s"], "shot_clock_s", 0, 12)
     else:

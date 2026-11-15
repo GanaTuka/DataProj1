@@ -263,13 +263,12 @@ frames through OpenCV. Source frame times use frame index / reported FPS; use a
 constant-frame-rate source for reliable frame times. Do not replace the registered
 source with a trimmed or transcoded file after annotating.
 
-Under **Field-level review**, enter the original-file evidence interval, reviewer,
-and a concrete observation from continuous playback. Save a proposed label with
-source `AI` or `reviewer` separately from the current annotation. This version does
-not run an automatic video-language model or guess basketball labels from frames.
-It records proposals supplied after continuous review; source `AI` identifies
-AI-assisted observations. Keep unsupported fields unknown. The workflow requires
-an explicit reviewer attestation that continuous footage was reviewed.
+Under **Gemini pilot — preview before sending**, review the clip and model before
+submitting a single video generation request. `google-genai` reads the local
+`GEMINI_API_KEY` and configurable `GEMINI_MODEL`. Initial event proposals remain
+pending; human confirmation creates drafts with separate field suggestions. No
+suggestion is automatically accepted or verified. Setup, cost, model, and pilot
+instructions are in [the accuracy workflow](docs/ACCURACY_WORKFLOW.md).
 
 A human can confirm the existing field, explicitly keep an unknown/incomplete
 field, or accept/reject a pending proposal. Acceptance checks the original record
@@ -297,3 +296,21 @@ python -m basket3x3.cli review-queue MGL_VS_US_WOMAN_2025_QUARTERFINAL
 python -m basket3x3.cli validate MGL_VS_US_WOMAN_2025_QUARTERFINAL
 python -m unittest discover -s tests -v
 ```
+
+## Temporal annotation accuracy workflow
+
+Tactics (`primary_action`), shot mechanics (`shot_type`), dribble moves
+(`dribble_move`), possession endings and shot results are now independent.
+`action_sequence` preserves earlier screens and resets. Existing IDs, legacy
+`action` values and original CSVs remain intact; the migration is additive.
+
+The dashboard includes a configurable Gemini visual adapter, an explicit one-call
+pilot, initial event proposals, previous/next unresolved navigation, field-level
+Accept / Edit / Reject / Keep unknown, separate AI evidence, audited model
+disagreements, and human reference sets with held-out evaluation. No labels are
+verified automatically. API credentials, model access and quota must be configured
+locally before inference is available.
+
+Read [ACCURACY_WORKFLOW.md](docs/ACCURACY_WORKFLOW.md) for launch instructions,
+Linux/Windows backend configuration, schema compatibility, operational definitions,
+evaluation rules, limitations and verification commands.

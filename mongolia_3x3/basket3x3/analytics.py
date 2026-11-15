@@ -15,13 +15,13 @@ def wilson(made, attempts):
 
 
 def shot_summary(shots, possessions, group_by="player"):
-    if group_by not in ("player", "zone", "shot_type", "pressure", "value"):
+    if group_by not in ("player", "zone", "shot_type", "dribble_move", "pressure", "value"):
         raise ValueError("Unsupported grouping")
-    parents = {p["id"] for p in possessions if p["status"] != "excluded"}
+    parents = {p["id"] for p in possessions if p["status"] != "excluded" and p.get("live_status") != "replay" and not p.get("replay_of")}
     groups = defaultdict(list)
     for shot in shots:
-        if shot["status"] == "verified" and shot["possession_id"] in parents:
-            groups[str(shot[group_by])].append(shot)
+        if shot["status"] == "verified" and shot["possession_id"] in parents and shot.get("live_status") != "replay" and not shot.get("replay_of"):
+            groups[str(shot.get(group_by,"unknown"))].append(shot)
     output = []
     for name, rows in sorted(groups.items()):
         known = [s for s in rows if s["result"] in ("made", "missed")]
@@ -40,8 +40,8 @@ def shot_summary(shots, possessions, group_by="player"):
 def tactic_summary(possessions):
     groups = defaultdict(list)
     for p in possessions:
-        if p["status"] == "verified" and p["complete"] and p["points"] is not None:
-            groups[p["action"]].append(p)
+        if p["status"] == "verified" and p["complete"] is True and p["points"] is not None and p.get("live_status") != "replay" and not p.get("replay_of"):
+            groups[p.get("primary_action", p.get("action", "unknown"))].append(p)
     return [dict(action=k, possessions=len(v), points=sum(p["points"] for p in v),
                  points_per_possession=sum(p["points"] for p in v)/len(v),
                  turnover_pct=100*sum(p["ending"] == "turnover" for p in v)/len(v))
@@ -53,4 +53,4 @@ def quality(shots, possessions):
     return dict(shots_total=len(shots), shots_draft=sum(s["status"] == "draft" for s in shots),
                 shots_excluded=sum(s["status"] == "excluded" or s["possession_id"] in excluded_parents for s in shots),
                 possessions_total=len(possessions),
-                possessions_used=sum(p["status"] == "verified" and p["complete"] and p["points"] is not None for p in possessions))
+                possessions_used=sum(p["status"] == "verified" and p.get("complete") is True and p["points"] is not None for p in possessions))

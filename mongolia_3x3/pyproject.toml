@@ -10,6 +10,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
+gemini = ["google-genai>=1.75,<2", "python-dotenv>=1,<2"]
 app = ["streamlit>=1.50,<2", "pandas>=2.2,<3", "opencv-python>=4.10,<5"]
 tracking = ["ultralytics>=8.3,<9"]
 

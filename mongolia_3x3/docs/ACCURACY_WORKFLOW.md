@@ -1,0 +1,226 @@
+# Evidence-based annotation and correction
+
+## What is implemented
+
+The existing SQLite/Streamlit architecture keeps tactics, shot mechanics, results
+and review decisions separate. Gemini proposes initial events for unannotated games
+and corrections for existing possession/shot IDs. Initial proposals remain in a
+separate review table until a human confirms that event and its boundaries; creating
+a draft leaves labels unknown and field suggestions pending. Nothing is verified
+automatically, and duplicate/overlapping events are retained for review rather than
+merged. Do not import another match's annotations because it uses the same teams.
+
+Operational definitions are in [ANNOTATION_GUIDE.md](ANNOTATION_GUIDE.md) and the
+versioned model policy in `basket3x3/definitions.py` (`3x3-temporal-v1`).
+
+## Launch and use
+
+Install the UI and Gemini extras from the project directory:
+
+```bash
+python -m pip install -e ".[app,gemini]"
+cp .env.example .env
+```
+
+Edit `.env` locally and set `GEMINI_API_KEY` and a current `GEMINI_MODEL` with
+video-input and structured-output support. Leave `BASKET3X3_BACKEND` as
+`basket3x3.backends.gemini:create_backend`. The adapter reads configuration at app
+startup, and shell environment values take precedence. Never paste a key into chat
+or commit `.env`. API-key setup: [Google AI Studio](https://aistudio.google.com/apikey).
+The account/project must have Gemini API access and quota; API usage can incur charges.
+
+Launch:
+
+```bash
+python -m streamlit run app.py
+```
+
+For Windows PowerShell, use `python -m pip install -e ".[app,gemini]"`,
+`Copy-Item .env.example .env`, edit it with `notepad .env`, then launch with
+`python -m streamlit run app.py` from the project directory.
+
+1. Select `MGL_VS_POL_WOMEN_2025_SEMIFINAL`. The registered video is local;
+   the roster is pending, so player identity remains unknown.
+2. In **Gemini pilot — preview before sending**, leave the interval at **120–132**
+   seconds for the prepared Poland clip. Choose a current video-capable model in
+   `.env`. **Prepare pilot preview** extracts the clip locally and displays the
+   model, original interval, local interval, file size and SHA-256 before sending.
+3. Inspect the preview, then click **Run pilot** yourself. It sends one
+   `generate_content` request with retries disabled. It may incur API charges.
+   The readiness check does not contact Google, and no request is sent on app start.
+4. Since Poland currently has no annotations, the pilot uses initial-event mode.
+   Review proposed possession and shot events. Confirm each event and its bounds
+   from the original video; the resulting draft contains unknown labels and
+   separate pending field suggestions. Create a possession draft before its shot.
+   Then review each tactic/mechanics suggestion under **Field-level review**.
+5. For later corrections, make a fresh preview on an annotated interval. Existing
+   human labels are never overwritten by the pilot; review and accept individual
+   suggestions through the existing field-level controls.
+6. Use **Previous unresolved / Next unresolved**. Play the contextual clip;
+   controls include slow playback and frame stepping. Indexed original-frame
+   controls are also available. All evidence timestamps refer to the original file.
+5. Choose a field. Inspect the current label, suggestion, evidence interval,
+   competing label and uncertainty. **Accept**, **Edit field**, **Reject**, or
+   **Keep unknown** requires an explicit human motion-review attestation.
+   Confirmation applies only to that field. Unknown remains unresolved. Edits to
+   other fields do not erase an unchanged field's confirmation; stale suggestions
+   require a rerun or explicit human edit. Conflicting zone/value changes may need
+   one coordinated save in the existing shot editor.
+8. Validation flags remain visible before export. They indicate problems to inspect,
+   not proof of a correct replacement. An outcome inconsistency can block export
+   until reviewed. Missing-shot flags never create an attempt. Possession points
+   include free throws; they are not forced to equal one shot's value.
+
+Frame timestamps use decoded frame index / reported FPS. Use a constant-frame-rate
+source; VFR presentation timestamps are not implemented. Dense sampling is not a
+correctness guarantee. Histograms flag possible visual cuts, not confirmed replays.
+Set `live_status` and `replay_of` only with evidence. Explicit replay annotations
+are excluded from summaries; uncertain replay status remains a review flag.
+
+## Additive schema migration and preservation
+
+No existing annotation payloads or original CSV files are rewritten on opening.
+The pre-change local database and CSVs were backed up under
+`outputs/backups/20261106T201126782923Z/`; a further backup preceded Poland
+registration under `outputs/backups/20261106T201918478023Z/`. Both directories are
+local, ignored by git. The first also contains pre-change source files.
+
+| Field | Compatibility policy |
+| --- | --- |
+| `action` | Legacy value retained verbatim. No relabeling or category remapping. |
+| `primary_action` | New possession field. If absent, readers use legacy `action`. Once explicitly reviewed, this field takes precedence; legacy `action` remains unchanged. |
+| `shot_type` | Existing categories unchanged. `pull_up` and `catch_and_shoot` remain shot mechanics. |
+| `dribble_move` | New on both possessions and shots: `unknown`, `pull_back_dribble`, `step_back`, `other`. A pull-back without a shot can be recorded on the possession. |
+| `action_sequence` | Chronological descriptive text on the possession, ideally with original-file timestamps; preserves earlier screens/resets. Existing notes remain intact. |
+| `ending`, `result` | Existing independent possession/shot fields. |
+| `live_status`, `replay_of` | Optional review fields for live/replay/interruption status and an original event ID. Blank replay link is not proof of live play. |
+| `score_before`, `score_after` | Optional observed selected-team scoreboard readings on a possession. Blank unless readable. Mismatches with points create review flags. |
+| `complete` | `true`, `false`, or null. A blank CSV value remains null, not false. |
+
+CSV exports include the new columns plus original fields. Imports accept legacy
+headers. Missing optional fields and explicit defaults are compared compatibly;
+conflicting labels are never overwritten. Unsupported legacy categories are retained
+in their source files and reported as validation errors, never silently converted.
+
+SQLite adds `analysis_runs`, `reference_examples` and `suggestion_events` tables.
+The existing suggestions and field-review tables remain compatible. AI suggestions
+include original value, suggested value, field, evidence times, concise observation,
+alternative, uncertainty, backend version, UTC timestamp, run ID and pass number.
+They always have `needs_review=true`. Field states distinguish pending AI suggestions,
+`human_accepted`, `human_edited`, current-label `confirmed`, and unresolved/kept unknown.
+Rejections and edits are audited. Match JSON/review metadata include full field and
+suggestion decision history; current CSV labels remain separate from suggestions.
+The existing record revision/history table preserves original annotation versions.
+
+## Gemini backend and request limits
+
+The configured adapter is `basket3x3.backends.gemini:create_backend`. It uses the
+official `google-genai` Python SDK, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and the
+required `GEMINI_MODEL` environment variable. Model selection is configurable; use
+the [current Gemini model catalog](https://ai.google.dev/gemini-api/docs/models) and
+choose a model that supports both **video input** and **structured outputs**. The
+current catalog documents `gemini-3.8-flash` with both capabilities; access and quota
+still depend on your project. Do not rely on a stale copied model ID.
+
+The SDK receives actual MP4 bytes plus `VideoMetadata(fps=...)` and a JSON response
+schema. The adapter keeps the model's clip-relative timestamps and converts all
+numeric boundaries/evidence times to original-file seconds by adding the submitted
+clip start. The prompt states both time bases. Adapter response parsing is checked
+again against IDs, labels, evidence windows, boundaries and existing records before
+storage. Provider errors are sanitized; keys and raw exception strings are never
+written to logs. Readiness only checks local settings and installed packages, not
+network access, model availability, key validity, billing or quota.
+
+`GEMINI_VIDEO_FPS` defaults to 8. The **Pilot video sampling (fps)** control can
+override it per pilot (0.1–24), including 4 or 8 fps. Changing FPS invalidates the
+prepared preview; prepare it again before running. Preview, run audit and executed
+call details show `effective_video_fps`, the value passed to `VideoMetadata.fps`.
+For the next Poland pilot set start **10**, end **23**, and sampling **4** fps,
+then prepare the preview and launch manually. Higher sampling can raise input token usage.
+The adapter explicitly sets `HttpOptions.timeout=120000`, measured in milliseconds
+by the SDK: **120 seconds (2 minutes)** per request. This is an HTTP request timeout,
+not a guarantee that provider processing or billing stops at exactly two minutes.
+`request_timeout_ms` is shown in preview and new run audits. SDK `attempts=1`
+means the original request only, with no automatic retries. `GEMINI_MAX_VIDEO_SECONDS` defaults to 60. Clips above the
+14 MB inline limit are rejected before a request; the pilot does not silently upload,
+truncate or resample media. The run uses one candidate, disables automatic function
+calling and sets SDK retries to one attempt total (the original call only). Errors,
+JSON parse failures and output truncation do not trigger repair requests. An explicit
+manual retry after a failed run warns that the failed request may have been billed.
+A submitted/running/completed pilot with the same media, mode, model and annotations
+is protected from duplicate submission. A running request left by a stopped app stays
+blocked because its billing outcome may be unknown.
+
+Model response timestamps inside free-text evidence/action-sequence strings must
+already say **original-file seconds**; the SDK adapter converts numeric timestamp
+fields only. Evidence notes must be brief, observable descriptions. Ambiguous labels
+must be `unknown` (or null for numeric values), with a reason. Suggestions always have
+`needs_review=true` and remain pending.
+
+The normal correction button may run the established two-pass workflow. For a bounded
+single-request trial use **Run pilot**, which calls only one model generation request
+and does not invoke that second pass. The user's button click is required; opening or
+refreshing the dashboard never calls Gemini.
+
+The official SDK instructions use `google-genai` (`from google import genai`) and
+`GenerateContentConfig(response_mime_type="application/json", response_json_schema=...)`.
+See the [SDK docs](https://googleapis.github.io/python-genai/), [video input and
+frame-rate docs](https://ai.google.dev/gemini-api/docs/generate-content/video-understanding),
+[structured output](https://ai.google.dev/gemini-api/docs/structured-output),
+[authentication](https://ai.google.dev/gemini-api/docs/api-key), [model catalog](https://ai.google.dev/gemini-api/docs/models), and
+[pricing](https://ai.google.dev/gemini-api/docs/pricing). At the time this guide was
+checked, the official catalog lists `gemini-3.8-flash` as video-capable with structured
+outputs. Its Standard paid tier lists $0.75 / 1M input tokens and $3.75 / 1M output
+tokens through December 31, 2026, with higher rates starting January 1, 2027. Eligible
+models/projects may have free-tier quotas. Actual pilot cost depends on sampled video,
+model, output and account tier; the app does not estimate a charge or add a spend cap.
+
+
+## Human evaluation
+
+Use **Human reference set and accuracy evaluation** to select record/field pairs,
+a case, independent human label and evidence interval. Cases include isolation,
+screen use, screen then reset, pull-up, step-back, pull-back without a shot,
+catch-and-shoot and occlusion. Prediction selection is a snapshot from a completed
+backend run, frozen once the reference is saved. References are not passed to models.
+If you collect references without predictions, they are counted as unscored and are
+not later attached to cherry-picked predictions; collect a fresh evaluation set.
+
+Keep `tuning` and `held_out` separate. Whole-game separation is the default and is
+enforced across references. For a one-game pilot you may deliberately choose
+possession-level separation; no possession can belong to both splits. This is
+exploratory and does not establish generalization to another game. Never tune on
+held-out labels; software cannot detect tuning done outside this project.
+
+Reports show per-field/class support, prediction counts, precision, recall, a
+human-label-by-prediction confusion matrix, unknown fraction and missing-prediction
+counts. Empty denominators are null, not zero. Backend versions are reported; use
+consistent versions for a meaningful benchmark. No real accuracy numbers are
+reported until human references and executed predictions exist. Automatic acceptance
+is not implemented, so it cannot be enabled without a separately evaluated change.
+
+## CLI and checks
+
+```bash
+python -m basket3x3.cli evaluate --split held_out
+python -m basket3x3.cli validate MGL_VS_POL_WOMEN_2025_SEMIFINAL
+python -m unittest discover -s tests -v
+```
+
+`prepare-media` executes extraction only. `--event` is a sampling anchor supplied by
+the operator, not a detected basketball event. Use a fresh output directory. Tests
+use explicitly synthetic fake backend responses; test success is not model accuracy.
+
+## Failure diagnostics
+
+Pilot audits and the dashboard's **Executed call details** retain sanitized exception
+class, HTTP status (when one exists), provider status code (for example
+`INVALID_ARGUMENT`), and the failing stage. Transport exceptions may have no HTTP
+status because no response arrived. Chained exceptions retain class names only.
+Raw provider messages, response bodies, request text, headers and URLs are excluded
+because they may echo keys or media contents. Older runs containing only a generic
+error cannot be reconstructed from these newer diagnostics. A metadata lookup tests
+current connectivity and model access; it does not validate a video request's schema,
+sampling settings, generation quota or content handling.
+
+Pilot HTTP timeout: choose 120 seconds (default) or 300 seconds in the dashboard. Changing it requires a fresh local preview. The SDK receives milliseconds (120000 or 300000). Preview and executed-call audits show the effective timeout and FPS; run and call audits record elapsed seconds on success and failure. A timeout change does not bypass duplicate-submission protection. Submission stays manual, with one SDK attempt and no automatic retry.
