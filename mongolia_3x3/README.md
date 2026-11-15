@@ -1,4 +1,4 @@
-# Mongolia Women's 3x3 · Video Analysis Starter
+# Mongolian 3x3 · Video Analysis Starter
 
 A runnable local code base for manually verified shooting and offensive-possession
 analysis, with optional YOLO person tracking. Version 0.1 — research foundation.
@@ -287,6 +287,7 @@ remain visible for review. Unknown labels and blank points are valid unresolved
 data, never replaced with zero. A validation report can always be downloaded.
 Scoreboard OCR is not enabled; unreadable clocks remain blank and clock labels can
 be proposed through the same evidence-backed review form.
+By - Ganaa
 
 ```bash
 python -m basket3x3.cli review-import MGL_VS_US_WOMAN_2025_QUARTERFINAL \
