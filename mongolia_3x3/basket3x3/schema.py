@@ -49,6 +49,7 @@ def validate_game(game):
 
 
 def validate_record(kind, row, game):
+    if row.get("team",game["team"])!=game["team"]:raise ValueError("Record team must match selected match team")
     text(row.get("id"), "id")
     choice(row.get("status"), STATUSES, "status")
     text(row.get("annotator"), "annotator")

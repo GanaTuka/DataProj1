@@ -230,6 +230,49 @@ class AdapterTests(unittest.TestCase):
             _client('fake-test-key')
         self.assertEqual(constructor.call_args.kwargs['http_options'].retry_options.attempts,1)
         self.assertEqual(constructor.call_args.kwargs['http_options'].timeout,120000)
+    def test_deadline_error_explains_timeout_without_echoing_provider_content(self):
+        from basket3x3.backends.gemini import _error
+        from google.genai.errors import ServerError
+        error=_error(ServerError(504,{'error':{'code':504,'status':'DEADLINE_EXCEEDED','message':'fake-unit-test-secret'}}))
+        self.assertIn('exceeded the processing deadline',str(error))
+        self.assertNotIn('fake-unit-test-secret',str(error))
+        self.assertEqual(error.diagnostics['http_status'],504)
+
+    def test_model_override_reaches_sdk_without_changing_environment(self):
+        with patch('google.genai.Client') as constructor:
+            constructor.return_value.models.generate_content.return_value=self.api_response()
+            create_backend(video_fps=4,timeout_s=300,model='gemini-3.1-flash-lite').propose(self.request)
+        self.assertEqual(constructor.return_value.models.generate_content.call_args.kwargs['model'],'gemini-3.1-flash-lite')
+        self.assertEqual(os.environ['GEMINI_MODEL'],'gemini-test')
+        self.assertEqual(constructor.call_args.kwargs['http_options'].timeout,300000)
+        self.assertEqual(constructor.call_args.kwargs['http_options'].retry_options.attempts,1)
+
+    def test_partial_draft_conversion_keeps_valid_parent_and_sibling(self):
+        raw=response();p=raw['possessions'][0]
+        p['shots'].append(dict(p['shots'][0],video_s=120))
+        raw['possessions'].append(dict(p,start_s=None))
+        out=convert_response(raw,'initial',120,12,allow_partial=True)
+        self.assertEqual(len(out['possessions']),1)
+        self.assertEqual([s['video_s'] for s in out['possessions'][0]['shots']],[128])
+        self.assertEqual(len(out['timestamp_skips']),2)
+        with self.assertRaises(GeminiRequestError) as err:
+            convert_response(dict(raw,possessions=[raw['possessions'][1]]),'initial',120,12,allow_partial=True)
+        self.assertEqual(err.exception.diagnostics['stage'],'draft_timestamp_validation')
+
+    def test_invalid_timestamp_retained_and_schema_bounded(self):
+        raw=response();raw['possessions'][0]['shots'][0]['video_s']=128
+        client=Mock();client.models.generate_content.return_value=self.api_response(text=json.dumps(raw))
+        with patch('basket3x3.backends.gemini._client',return_value=client):
+            backend=create_backend()
+            with self.assertRaisesRegex(GeminiRequestError,'shot.video_s: 128'):
+                backend.propose(self.request)
+        self.assertEqual(backend.last_metadata['raw_response'],raw)
+        schema=client.models.generate_content.call_args.kwargs['config'].response_json_schema
+        properties=schema['properties']['possessions']['items']['properties']
+        self.assertEqual(properties['start_s']['maximum'],12)
+        self.assertEqual(properties['shots']['items']['properties']['video_s']['maximum'],12)
+        client.models.generate_content.assert_called_once()
+
     def test_selected_300_seconds_reaches_sdk_in_milliseconds(self):
         with patch('google.genai.Client') as constructor:
             constructor.return_value.models.generate_content.return_value=self.api_response()

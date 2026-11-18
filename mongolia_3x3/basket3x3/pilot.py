@@ -25,7 +25,7 @@ def _snapshot(store,gid,start,end):
     return ps,ss
 
 
-def prepare_pilot(store,gid,start,end,model,video_fps=8,max_seconds=60,timeout_s=120):
+def prepare_pilot(store,gid,start,end,model,video_fps=8,max_seconds=60,timeout_s=120,save_as_drafts=False):
     if timeout_s not in (120,300):raise ValueError('Pilot timeout must be 120 or 300 seconds')
     game=store.game(gid);number(start,'Clip start',0,game['duration_s']);number(end,'Clip end',start,game['duration_s'])
     number(end-start,'Pilot duration',.001,max_seconds)
@@ -36,9 +36,9 @@ def prepare_pilot(store,gid,start,end,model,video_fps=8,max_seconds=60,timeout_s
     if abs(meta['duration_s']-(end-start))>.1:raise ValueError('Extracted clip duration does not match the requested interval')
     if clip.stat().st_size>14_000_000:raise ValueError('Prepared clip exceeds the Gemini adapter inline limit (14 MB). Shorten the interval.')
     ps,ss=_snapshot(store,gid,start,end)
-    mode='correction' if store.records(gid,'possession') else 'initial'
+    mode='initial' if save_as_drafts else ('correction' if store.records(gid,'possession') else 'initial')
     if mode=='correction' and not ps:raise ValueError('No existing possessions overlap this interval. Choose an annotated interval for correction.')
-    plan=dict(game_id=gid,mode=mode,model=model,video_fps=video_fps,request_timeout_ms=int(timeout_s*1000),clip_path=str(clip.resolve()),
+    plan=dict(game_id=gid,mode=mode,save_as_drafts=save_as_drafts,model=model,video_fps=video_fps,request_timeout_ms=int(timeout_s*1000),clip_path=str(clip.resolve()),
         clip_sha256=file_hash(clip),clip_bytes=clip.stat().st_size,start_s=float(start),end_s=float(end),
         source_path=str(source.resolve()),source_stat=dict(size=stat.st_size,mtime_ns=stat.st_mtime_ns),
         possessions=ps,shots=ss,policy_version=POLICY_VERSION,generation_request_limit=1,retries=0)
@@ -72,7 +72,7 @@ def run_pilot(store,plan,backend):
     if file_hash(plan['clip_path'])!=plan['clip_sha256']:raise ValueError('Prepared clip changed; prepare it again')
     ps,ss=_snapshot(store,gid,start,end)
     if ps!=plan['possessions'] or ss!=plan['shots']:raise ValueError('Annotations changed after preview; prepare again')
-    if plan['mode']=='initial' and store.records(gid,'possession'):raise ValueError('Match now has annotations; prepare a correction pilot')
+    if plan['mode']=='initial' and not plan.get('save_as_drafts') and store.records(gid,'possession'):raise ValueError('Match now has annotations; prepare a correction pilot')
     if pilot_status(store,plan['request_key']) not in (None,'ready'):raise ValueError('This pilot was already submitted or is running. No duplicate request was sent.')
     saved=backup(store)
     run_id=uuid.uuid4().hex;stamp=datetime.now(timezone.utc).isoformat()
@@ -88,11 +88,14 @@ def run_pilot(store,plan,backend):
         effective_video_fps=backend.video_fps,request_timeout_ms=backend.request_timeout_ms,
         generation_request_limit=1,automatic_retries=0,executed_calls=[],executed_call_details=[],suggestion_ids=[])
     records={(kind,r['id']):r for kind,rows in [('possession',ps),('shot',ss)] for r in rows}
-    request=dict(policy=POLICY,policy_version=POLICY_VERSION,game_id=gid,team=game['team'],opponent=game['opponent'],roster=game['roster'],
+    request=dict(save_valid_drafts=bool(plan.get("save_as_drafts")),policy=POLICY,policy_version=POLICY_VERSION,game_id=gid,team=game['team'],opponent=game['opponent'],roster=game['roster'],
         possessions=ps,shots=ss,pass_number=1,
         field_options=dict(primary_action=ACTIONS,shot_type=SHOT_TYPES,dribble_move=DRIBBLE_MOVES,ending=ENDINGS,result=RESULTS,zone=ZONES,pressure=PRESSURES,player=[*game['roster'],'unknown']),
         media=dict(type='video',path=plan['clip_path'],original_start_s=start,original_end_s=end,timestamp_offset_s=start),
         instruction='One-request pilot only. No second pass. Retain ambiguous labels as unknown and needs_review=true.')
+    if plan.get('boundary_target'):
+        request['boundary_target']=plan['boundary_target']
+        request['instruction']+=' Locate the missing or obscured boundary of this existing event in the wider video. Keep it incomplete if not visible.'
     run_started=monotonic()
     try:
         call=dict(operation='propose' if plan['mode']=='initial' else 'analyze',
@@ -112,7 +115,11 @@ def run_pilot(store,plan,backend):
         audit['provider']=getattr(backend,'last_metadata',{})
         audit['returned_response']=response
         if plan['mode']=='initial':
-            candidates=parse_initial(response,game,start,end)
+            if plan.get('save_as_drafts'):
+                from .drafts import parse_drafts
+                candidates,skipped=parse_drafts(response,game,start,end)
+                skipped.extend(response.get("timestamp_skips",[]))
+            else:candidates=parse_initial(response,game,start,end)
         else:
             items=validate_response(response,records,start,end,1)
             clipped={p['id'] for p in ps if p['start_s']<start or p['end_s']>end}
@@ -131,10 +138,14 @@ def run_pilot(store,plan,backend):
         with store.db:
             store.db.execute('BEGIN IMMEDIATE')
             current=_snapshot(store,gid,start,end)
-            if current!=(ps,ss) or (plan['mode']=='initial' and store.records(gid,'possession')):raise ValueError('Human annotations changed during inference; results were not applied')
-            metadata=dict(run_id=run_id,backend_version=backend.version,analysis_timestamp=stamp,clip_path=plan['clip_path'])
+            if current!=(ps,ss) or (plan['mode']=='initial' and not plan.get('save_as_drafts') and store.records(gid,'possession')):raise ValueError('Human annotations changed during inference; results were not applied')
+            metadata=dict(run_id=run_id,backend_version=backend.version,analysis_timestamp=stamp,clip_path=plan['clip_path'],match_job_id=plan.get('match_job_id'))
             if plan['mode']=='initial':
-                audit['initial_proposals']=save_proposals_locked(store,gid,candidates,metadata)
+                if plan.get('save_as_drafts'):
+                    from .drafts import save_drafts_locked
+                    audit['drafts']=save_drafts_locked(store,gid,candidates,metadata)
+                    audit['drafts']['skipped'].extend(skipped)
+                else:audit['initial_proposals']=save_proposals_locked(store,gid,candidates,metadata)
                 audit['clip_observations']=response['clip_observations']
             else:
                 for item in items:

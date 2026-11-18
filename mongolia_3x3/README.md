@@ -19,6 +19,12 @@ No real matches, athletes, pretrained weights or national-team statistics are bu
   one annotated preview image and runtime metadata. It does not fill event labels.
 - Run a synthetic demo without any match video or GPU.
 
+## Gemini match annotation
+
+With the Gemini backend configured, select a match in **Review & annotate**, choose FPS and timeout, and click **Test first 3 clips** or **Analyze match**. The dashboard reads the video duration and previews the request count for 20-second clips with 5-second overlap. It saves editable AI drafts and progress after each clip; **Resume analysis** continues after a failure without repeating completed clips. Extra boundary checks are capped at 2 by default. Requests remain manual and may incur API charges.
+
+Correct labels, timestamps and shot links in the existing editors. Existing human edits are preserved. Manual clip controls are under **Advanced**; **Save as drafts** imports pending results without another API call. See [the workflow guide](docs/ACCURACY_WORKFLOW.md) for setup, boundary matching, limitations and audit details.
+
 ## Ubuntu quick start
 
 Extract the ZIP, then open a terminal INSIDE the `mongolia_3x3` directory.

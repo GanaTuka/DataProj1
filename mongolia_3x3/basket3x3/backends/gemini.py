@@ -30,12 +30,12 @@ def _configured(name):
     return value if value and not any(x in value.lower() for x in ('replace-','your-key','your_api','placeholder')) else ''
 
 
-def readiness():
+def readiness(model=None):
     """Offline checks only; credentials, account quota and model access are not tested."""
     issues=[]
     try:load_local_environment()
     except ValueError as exc:issues.append(str(exc))
-    model=_configured('GEMINI_MODEL')
+    model=_configured('GEMINI_MODEL') if model is None else model
     if not (_configured('GEMINI_API_KEY') or _configured('GOOGLE_API_KEY')):
         issues.append('Set GEMINI_API_KEY in the local .env or launch environment (GOOGLE_API_KEY is also supported).')
     if not model or not re.fullmatch(r'(?:models/)?gemini-[a-zA-Z0-9._-]+',model):
@@ -70,7 +70,8 @@ def _error(exc):
               401:'Authentication failed. Check the local API key.',403:'Access denied. Check API key permissions, project and model access.',
               404:'Model not found or unavailable to this project. Update GEMINI_MODEL from the current model catalog.',
               429:'Quota or rate limit reached. Check the project tier and billing; no retry was sent.',
-              500:'Provider error; no retry was sent.',503:'Provider temporarily unavailable; no retry was sent.'}
+              500:'Provider error; no retry was sent.',503:'Provider temporarily unavailable; no retry was sent.',
+              504:'Gemini exceeded the processing deadline. Check the effective timeout in the run audit; select 300 seconds if it was 120. Progress is retained; no automatic retry was sent.'}
     status=getattr(exc,'status',None)
     diagnostics=dict(exception_type=type(exc).__name__,
         http_status=code if type(code) is int and 100<=code<=599 else None,
@@ -81,6 +82,8 @@ def _error(exc):
         seen.add(id(cause));causes.append(type(cause).__name__);cause=cause.__cause__
     if causes:diagnostics['cause_types']=causes
     summary=messages.get(code,'Gemini request failed or timed out. No automatic retry was sent; inspect local configuration and connectivity.')
+    if diagnostics['exception_type']=='ReadTimeout':
+        summary='The client timed out waiting for Gemini response data. Check the effective timeout in the run audit. Progress is retained; no automatic retry was sent.'
     details=', '.join(str(v) for v in (diagnostics['exception_type'],diagnostics['http_status'],diagnostics['provider_code']) if v is not None)
     return GeminiRequestError(f'{summary} ({details})',diagnostics)
 
@@ -99,24 +102,56 @@ def _json(text):
     except (ValueError,TypeError):raise GeminiRequestError('Gemini returned invalid JSON. Nothing was accepted; no repair request was sent.') from None
 
 
-def convert_response(response,mode,offset,duration):
+def convert_response(response,mode,offset,duration,allow_partial=False):
     """SDK output is clip-relative. Convert named numeric time fields exactly once."""
     result=copy.deepcopy(response)
+    location='timestamp'
     def time(value):
-        number(value,'clip-relative timestamp',0,duration)
+        try:number(value,'clip-relative timestamp',0,duration)
+        except ValueError:
+            shown=repr(value) if value is None or type(value) in (int,float) else type(value).__name__
+            raise GeminiRequestError(f'Invalid clip-relative timestamp at {location}: {shown}; expected 0–{duration:g} seconds. Response retained in audit; no automatic retry.') from None
         return round(offset+value,6)
     def evidence(item):
+        nonlocal location
+        location='field evidence interval'
         a,b=item.get('evidence_start_s'),item.get('evidence_end_s')
         item['evidence_start_s']=time(a);item['evidence_end_s']=time(b)
         if b<=a:raise ValueError('Evidence interval must have positive duration')
     try:
         if mode=='initial':
-            for p in result['possessions']:
-                p['start_s']=time(p['start_s']);p['end_s']=time(p['end_s'])
-                for f in p['fields']:evidence(f)
-                for s in p['shots']:
-                    s['video_s']=time(s['video_s'])
-                    for f in s['fields']:evidence(f)
+            valid=[]
+            skipped=[]
+            for index,p in enumerate(result['possessions']):
+                try:
+                    location=f'possessions[{index}].start_s'
+                    p['start_s']=time(p.get('start_s'))
+                    location=f'possessions[{index}].end_s'
+                    p['end_s']=time(p.get('end_s'))
+                    if p['end_s']<=p['start_s']:raise ValueError('Possession interval must have positive duration')
+                    for f in p['fields']:evidence(f)
+                    shots=[]
+                    for n,shot in enumerate(p['shots']):
+                        try:
+                            location=f'possessions[{index}].shot.video_s'
+                            shot['video_s']=time(shot.get('video_s'))
+                            for f in shot['fields']:evidence(f)
+                        except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                            if not allow_partial:raise
+                            skipped.append(dict(event=index,shot=n,reason=str(exc)))
+                            continue
+                        shots.append(shot)
+                    p['shots']=shots
+                except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                    if not allow_partial:raise
+                    skipped.append(dict(event=index,reason=str(exc)))
+                    continue
+                valid.append(p)
+            if skipped and not valid:
+                raise GeminiRequestError('No valid possession timestamps. '+skipped[0]['reason'],
+                                         {'stage':'draft_timestamp_validation','skipped':skipped})
+            result['possessions']=valid
+            if skipped:result['timestamp_skips']=skipped
         else:
             for s in result['suggestions']:
                 evidence(s)
@@ -124,6 +159,7 @@ def convert_response(response,mode,offset,duration):
                     if s['suggested_value'] is not None:s['suggested_value']=time(s['suggested_value'])
                     if s.get('alternative_label') is not None:s['alternative_label']=time(s['alternative_label'])
         result['timestamp_basis']='original_video_seconds'
+    except GeminiRequestError:raise
     except (KeyError,TypeError,ValueError):
         raise GeminiRequestError('Gemini returned missing or out-of-range clip-relative timestamps; no proposals were saved.') from None
     return result
@@ -134,10 +170,10 @@ class GeminiBackend:
     supports_initial=True
     max_inline_bytes=14_000_000  # <=18.7 MB base64, leaving room below a 20 MB request.
 
-    def __init__(self,video_fps=None,timeout_s=120):
+    def __init__(self,video_fps=None,timeout_s=120,model=None):
         if timeout_s not in (120,300):raise ValueError("Pilot timeout must be 120 or 300 seconds")
         self.request_timeout_ms=int(timeout_s*1000)
-        state=readiness()
+        state=readiness(model=model)
         if not state['ready']:raise GeminiRequestError(' '.join(state['issues']))
         self.model=state['model'];self.version=f'gemini/{self.model}'
         self.max_video_seconds=state['settings']['GEMINI_MAX_VIDEO_SECONDS']
@@ -176,6 +212,8 @@ class GeminiBackend:
             'Do not label opposing possessions as selected-team play. If team or event existence is unclear, omit the event and explain in clip_observations. '
             'A shot proposal requires a visibly observed release, not just a rebound or score. '
             'Set starts_before_clip/ends_after_clip when the possession extends beyond visible bounds; use 0/duration as clipped boundaries. '
+            'Find ALL visible live selected-team possessions and linked shots in this interval, not just the first. '
+            'Set start_obscured/end_obscured if a cut or occlusion prevents observing a boundary; never invent the missing boundary. '
             'Do not count replays. If nothing can be established return empty arrays with an explanation. '
             'In initial mode, EVERY possession fields array MUST contain primary_action, action_sequence, and dribble_move exactly once. '
             'EVERY shot fields array MUST contain shot_type and dribble_move exactly once. Never omit these fields; use unknown when uncertain. '
@@ -186,7 +224,7 @@ class GeminiBackend:
             'For correction pass 2, give candidate_evidence for both requested labels.\nCONTEXT:\n'+json.dumps(context,ensure_ascii=False,allow_nan=False))
         if len(data)*4//3+len(prompt.encode())>19_000_000:raise GeminiRequestError('Combined inline request is too large; shorten the pilot.')
         part=types.Part(inline_data=types.Blob(data=data,mime_type='video/mp4'),video_metadata=types.VideoMetadata(fps=self.video_fps))
-        config=types.GenerateContentConfig(response_mime_type='application/json',response_json_schema=response_schema(mode,request.get('pass_number')==2),
+        config=types.GenerateContentConfig(response_mime_type='application/json',response_json_schema=response_schema(mode,request.get('pass_number')==2,duration=duration),
             candidate_count=1,max_output_tokens=self.max_output_tokens,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
         self.last_metadata={}
@@ -218,10 +256,8 @@ class GeminiBackend:
             input_interval_s=[offset,end],clip_local_interval_s=[0,duration],timestamp_conversion='original = local + offset',
             generation_requests=1,retries=0,finish_reason=finish,
             usage={name:getattr(usage,name,None) for name in ('prompt_token_count','candidates_token_count','total_token_count')})
-        try:converted=convert_response(raw,mode,offset,duration)
-        except GeminiRequestError:raise
         self.last_metadata['raw_response']=raw
-        return converted
+        return convert_response(raw,mode,offset,duration,allow_partial=request.get('save_valid_drafts',False))
 
 
-def create_backend(video_fps=None,timeout_s=120):return GeminiBackend(video_fps=video_fps,timeout_s=timeout_s)
+def create_backend(video_fps=None,timeout_s=120,model=None):return GeminiBackend(video_fps=video_fps,timeout_s=timeout_s,model=model)

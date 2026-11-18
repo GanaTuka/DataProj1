@@ -6,11 +6,11 @@ import pandas as pd
 import streamlit as st
 from basket3x3.config import load_local_environment
 from basket3x3.store import Store
-from basket3x3.review_ui import second_pass
+from basket3x3.pilot_ui import pilot_panel, initial_panel
 from basket3x3.review import validate_bundle, csv_text
 from basket3x3.schema import DRIBBLE_MOVES, primary_action, STATUSES, ACTIONS, ENDINGS, ZONES, SHOT_TYPES, PRESSURES, RESULTS
 from basket3x3.analytics import shot_summary, tactic_summary, quality
-from basket3x3.video import inspect_video, frame_at
+from basket3x3.video import inspect_video, frame_at, review_clip
 
 load_local_environment()
 
@@ -56,12 +56,33 @@ def register(store):
                 st.error(str(exc))
 
 
+def record_context(store,game,row,kind,prefix):
+    if not row:return
+    if row.get('ai_generated'):st.caption('AI draft · editable, not verified')
+    if row.get('ai_comment'):st.write('Gemini comment:',row['ai_comment'])
+    bounds=row.get('ai_boundaries',{})
+    if bounds and not all(bounds.get(k,False) for k in ('start_known','end_known')):
+        st.warning('Incomplete boundary: inspect the clip and correct start/end times in the editor.')
+    a=row.get('start_s',row.get('video_s',0));b=row.get('end_s',a)
+    st.caption(f'Original video: {a:g}–{b:g} seconds')
+    if st.button('Play event clip',key=prefix+'clip'):
+        try:st.video(str(review_clip(game['video_path'],max(0,a-3),min(game['duration_s'],b+3))))
+        except (ValueError,OSError) as exc:st.error(str(exc))
+    if row['status']=='draft' and st.button('Delete draft',key=prefix+'delete'):
+        try:
+            store.delete_draft(game['id'],kind,row['id'],row['revision'])
+            st.rerun()
+        except ValueError as exc:st.error(str(exc))
+
+
 def possession_editor(store, game, rows):
     st.subheader("1 · Label a possession")
     st.caption("One selected-team control sequence. Keep offensive rebounds and retained possession together. See docs/ANNOTATION_GUIDE.md.")
+    if st.session_state.get("p_select") not in ["+ New"]+[r["id"] for r in rows]:st.session_state["p_select"]="+ New"
     selected = st.selectbox("Possession to edit", ["+ New"] + [r["id"] for r in rows], key="p_select")
     old = next((r for r in rows if r["id"] == selected), {})
     prefix = f"p_{game['id']}_{selected}_"
+    record_context(store,game,old,"possession" if prefix.startswith("p_") else "shot",prefix)
     with st.form(prefix+"form"):
         rid = st.text_input("Possession ID", old.get("id", ""), disabled=bool(old), key=prefix+"id")
         left, right = st.columns(2)
@@ -77,7 +98,7 @@ def possession_editor(store, game, rows):
         points_known = st.checkbox("Total points known", old.get("points") is not None, key=prefix+"known")
         points = st.number_input("Points including linked free throws", min_value=0, value=None if old.get("points") is None else int(old["points"]), key=prefix+"points")
         status = pick("Review status", STATUSES, old.get("status", "draft"), prefix+"status")
-        annotator = st.text_input("Annotator", old.get("annotator", ""), key=prefix+"who")
+        annotator = st.text_input("Annotator", old.get("annotator", "Human"), key=prefix+"who")
         notes = st.text_area("Notes / action sequence / uncertainty", old.get("notes", ""), key=prefix+"notes")
         submitted = st.form_submit_button("Save possession")
     if submitted:
@@ -91,9 +112,11 @@ def shot_editor(store, game, shots, possessions):
     if not possessions:
         st.info("Save a possession first."); return
     st.caption("Do not log free throws here. Use possession points for their contribution. Unknown is not a miss.")
+    if st.session_state.get("s_select") not in ["+ New"]+[r["id"] for r in shots]:st.session_state["s_select"]="+ New"
     selected = st.selectbox("Shot to edit", ["+ New"]+[s["id"] for s in shots], key="s_select")
     old = next((s for s in shots if s["id"] == selected), {})
     prefix = f"s_{game['id']}_{selected}_"
+    record_context(store,game,old,"possession" if prefix.startswith("p_") else "shot",prefix)
     with st.form(prefix+"form"):
         rid = st.text_input("Shot ID", old.get("id", ""), disabled=bool(old), key=prefix+"id")
         ids = [p["id"] for p in possessions]
@@ -110,17 +133,10 @@ def shot_editor(store, game, shots, possessions):
         shot_clock = st.number_input("Shot-clock seconds at release", min_value=0., max_value=12., value=float(old.get("shot_clock_s") or 0), key=prefix+"clock")
         game_clock = st.text_input("Displayed game clock (optional)", old.get("game_clock", ""), key=prefix+"game_clock")
         status = pick("Review status", STATUSES, old.get("status", "draft"), prefix+"status")
-        annotator = st.text_input("Annotator", old.get("annotator", ""), key=prefix+"who")
+        annotator = st.text_input("Annotator", old.get("annotator", "Human"), key=prefix+"who")
         notes = st.text_area("Notes", old.get("notes", ""), key=prefix+"notes")
-        evidence_observed = True
-        if not old and not game.get('synthetic'):
-            evidence_observed = st.checkbox('I observed this field-goal attempt in the original video at the release timestamp', key=prefix+'evidence')
-            st.caption('Describe the video evidence in Notes. A missing-shot queue flag is not evidence of an attempt.')
         submitted = st.form_submit_button("Save shot")
     if submitted:
-        if not old and not game.get('synthetic') and (not evidence_observed or not notes.strip()):
-            st.error('Review the original video and record evidence in Notes before creating a shot.')
-            return
         save_record(store, game["id"], "shot", dict(id=rid.strip(), possession_id=pid, video_s=timestamp, player=player,
                     value=value, zone=zone, shot_type=shot_type, dribble_move=move, pressure=pressure, result=result,
                     shot_clock_s=shot_clock if clock_known else None, game_clock=game_clock,
@@ -145,7 +161,10 @@ def main(store):
     shots, possessions = store.records(gid, "shot"), store.records(gid, "possession")
     review, analysis, export = st.tabs(["Review & annotate", "Analysis", "Export"])
     with review:
-        second_pass(store, game)
+        pilot_panel(store,game,f'review_{gid}_')
+        initial_panel(store,game,f'review_{gid}_')
+        game=store.game(gid)
+        shots,possessions=store.records(gid,'shot'),store.records(gid,'possession')
         path = Path(game.get("video_path") or "__no_video__")
         if path.is_file():
             t = st.number_input("Preview start: video seconds", min_value=0., max_value=float(game["duration_s"]), value=0., key=f"seek_{gid}")

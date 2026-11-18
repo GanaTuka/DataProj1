@@ -57,16 +57,20 @@ def parse_initial(response,game,start,end):
         text(raw.get('observable_evidence'),'Possession evidence');text(raw.get('team_evidence'),'Selected-team evidence')
         if raw.get('live_status') not in ('live','unknown','replay','interrupted'):raise ValueError('Invalid live/replay status')
         if raw['live_status']=='replay':continue
-        partial=raw['starts_before_clip'] or raw['ends_after_clip'] or a<=start+.04 or b>=end-.04
+        for key in ('start_obscured','end_obscured'):
+            if type(raw.get(key,False)) is not bool:raise ValueError('Obscured boundary flags must be boolean')
+        boundaries=dict(start_known=not (raw['starts_before_clip'] or raw.get('start_obscured',False) or a<=start+.04),
+                        end_known=not (raw['ends_after_clip'] or raw.get('end_obscured',False) or b>=end-.04),clip_start_s=start,clip_end_s=end)
+        partial=not (boundaries['start_known'] and boundaries['end_known'])
         pid=_id(game['id'],'possession',a,round(b,3))
         if pid in seen:raise ValueError('Duplicate event in initial response')
         seen.add(pid)
         row=skeleton('possession',pid,a,b,partial=partial)
         items,projected=fields(raw,'possession',row,a,b,partial)
-        boundary_flags=['Clip boundary: possession incomplete; inspect wider original context'] if partial else []
+        boundary_flags=['Possession boundary outside clip or obscured; incomplete, inspect wider original context'] if partial else []
         if raw['live_status']!='live':boundary_flags.append('Live/replay status is uncertain; human review required')
         props=dict(kind='possession',id=pid,record=row,fields=items,evidence=dict(start_s=a,end_s=b,note=raw['observable_evidence'],team_evidence=raw['team_evidence']),
-                   flags=boundary_flags,partial=partial,live_status_suggestion=raw['live_status'],needs_review=True)
+                   flags=boundary_flags,partial=partial,boundaries=boundaries,live_status_suggestion=raw['live_status'],needs_review=True)
         proposals.append(props)
         shots=raw.get('shots')
         if not isinstance(shots,list):raise ValueError('Initial shots must be an array')

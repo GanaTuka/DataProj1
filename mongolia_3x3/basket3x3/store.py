@@ -9,6 +9,10 @@ class Store:
     def __init__(self, path="data/project.sqlite"):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
+        tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'records' in tables and 'match_analysis_jobs' not in tables:
+            from .review import backup
+            backup(self)
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
         CREATE TABLE IF NOT EXISTS review_sources(
@@ -35,6 +39,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS initial_proposal_events(
           seq INTEGER PRIMARY KEY, proposal_seq INTEGER, payload TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS match_analysis_jobs(
+          id TEXT PRIMARY KEY, game_id TEXT, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pilot_requests(
           request_key TEXT PRIMARY KEY, game_id TEXT, run_id TEXT, status TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -102,6 +108,20 @@ class Store:
         self.db.execute("INSERT INTO history(game_id,kind,id,revision,payload) VALUES (?,?,?,?,?)",
                         (game_id, kind, row["id"], revision + 1, encoded))
         return revision + 1
+
+    def delete_draft(self,game_id,kind,rid,expected_revision):
+        from .review import backup
+        backup(self)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row=next((r for r in self.records(game_id,kind) if r['id']==rid),None)
+            if not row or row['revision']!=expected_revision or row['status']!='draft':
+                raise ValueError('Only an unchanged draft can be deleted')
+            if kind=='possession' and any(s['possession_id']==rid for s in self.records(game_id,'shot')):
+                raise ValueError('Delete or relink its shots before deleting this possession')
+            self.db.execute('INSERT INTO history(game_id,kind,id,revision,payload) VALUES (?,?,?,?,?)',
+                (game_id,kind,rid,expected_revision+1,json.dumps(dict(row,_deleted=True,_kind=kind))))
+            self.db.execute('DELETE FROM records WHERE game_id=? AND kind=? AND id=?',(game_id,kind,rid))
 
     def field_reviews(self, game_id):
         latest = {}
@@ -224,7 +244,8 @@ class Store:
 
     def export(self, game_id):
         from .initial import proposals
-        return dict(initial_proposals=proposals(self,game_id),
+        return dict(match_analysis_jobs=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM match_analysis_jobs WHERE game_id=?',(game_id,))],
+                    initial_proposals=proposals(self,game_id),
                     initial_proposal_history=[dict(seq=seq,proposal_seq=pid,**json.loads(p)) for seq,pid,p in self.db.execute(
                         'SELECT e.seq,e.proposal_seq,e.payload FROM initial_proposal_events e JOIN initial_proposals p ON p.seq=e.proposal_seq WHERE p.game_id=? ORDER BY e.seq',(game_id,))],
                     game=self.game(game_id), shots=self.records(game_id, "shot"),
