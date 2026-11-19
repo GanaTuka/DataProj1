@@ -40,6 +40,7 @@ class IntegrationTests(unittest.TestCase):
                 app.text_area(key="p_DEMO_SYNTHETIC_p001_notes").set_value("reviewed in UI")
                 next(b for b in app.button if b.label == "Save possession").click().run()
                 self.assertFalse(app.exception)
+                app.radio(key="review_kind_DEMO_SYNTHETIC").set_value("Shots").run()
                 app.selectbox(key="s_select").select("s001").run()
                 app.text_area(key="s_DEMO_SYNTHETIC_s001_notes").set_value("reviewed shot")
                 next(b for b in app.button if b.label == "Save shot").click().run()

@@ -30,16 +30,16 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
     completed=sum(t['status']=='completed' for t in job['clips']) if job else 0
     pending=sum(t['status'] not in ('completed','failed') for t in job['clips']) if job else total
     retry_count=sum(len(retry_preview(store,job,i)) for i,t in enumerate(job['clips']) if t['status']=='failed') if job else 0
-    st.write(dict(model=plan['model'],source_video=plan['source'],duration_seconds=plan['duration_s'],
-        clip_seconds=length,overlap_seconds=overlap,effective_video_fps=fps,request_timeout_ms=timeout_s*1000,
-        initial_pass_requests=total,initial_requests_remaining=pending,
-        extra_boundary_request_cap=extras,maximum_requests_without_manual_retries=total+extras,
-        retry_requests_remaining=retry_count,remaining_request_upper_bound=pending+retry_count+max(0,extras-(job['extra_attempts'] if job else 0))))
-    st.caption(f'Test first {test_count} clips: at most {test_count} initial requests, no extra boundary requests. Full analysis sends the source video sequentially in overlapping MP4 clips. Each request may incur charges; one SDK attempt per clip, automatic retries disabled.')
-    st.caption('The selected model applies only to unfinished requests in this saved job. Completed clips keep their original models. Changing the timeout also preserves progress.')
-    st.caption('Progress is saved after each clip. 504, ReadTimeout and 503 failures are saved as gaps while later clips continue. Resume analysis processes unattempted clips; use Retry failed clips for failed intervals. A timed-out request may already have been billed. Keep this dashboard session open while it runs.')
+    boundary_budget = max(0, extras - (job['extra_attempts'] if job else 0))
+    st.progress(completed / total, text=f"{completed} of {total} clips processed")
+    st.write(f"{pending} unattempted clips · {retry_count} retry requests · up to {boundary_budget} boundary checks")
+    st.caption(f"Up to {pending + retry_count + boundary_budget} remaining requests. Each may incur charges. Progress is saved after each clip.")
+    with st.expander("Processing details"):
+        st.write(f"{plan['model']} · {fps:g} fps · {timeout_s} seconds timeout · {length:g}-second clips with {overlap:g} seconds overlap")
+        st.caption(f"The opening test sends up to {test_count} requests. Resume analysis processes unattempted clips. Failed clips require a separate retry. Keep the dashboard open during analysis.")
     if job:
-        st.write('Saved progress',progress_summary(job))
+        summary = progress_summary(job)
+        st.write(f"Status: {job['status'].replace('_',' ')} · {summary['possessions_saved']} possessions saved · {summary['shots_saved']} shots saved")
         if job.get('error'):st.error(job['error'])
         with st.expander('Clip progress, saved drafts and skipped events'):
             st.json(dict(clips=job['clips'],boundary_checks=job['extras'],unresolved_boundaries=job.get('unresolved_boundaries',[]),boundary_skipped=job.get('boundary_skipped',[])),expanded=False)
@@ -51,7 +51,9 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
                 index=st.selectbox('Failed interval',failed,format_func=lambda i:f"{job['clips'][i]['interval'][0]:g}–{job['clips'][i]['interval'][1]:g} s",key=prefix+'retry_index')
                 parent=job['clips'][index]
                 bounds=retry_preview(store,job,index)
-                st.write(dict(request_count=len(bounds),original_video_intervals_s=bounds,model=plan['model'],effective_video_fps=fps,request_timeout_ms=timeout_s*1000,retries=0))
+                st.write(f"{len(bounds)} requests · " + ", ".join(f"{a:g}–{b:g} s" for a,b in bounds))
+                with st.expander("Retry request details"):
+                    st.write(dict(request_count=len(bounds),original_video_intervals_s=bounds,model=plan['model'],effective_video_fps=fps,request_timeout_ms=timeout_s*1000,retries=0))
                 st.caption('Only these requests will be sent. Completed shorter clips are skipped. Shorter clips are offered only for a recorded timeout, including an earlier timeout before a later 503. A 503-only interval stays unsplit. No splitting or retries happen automatically. Failed requests may have been billed.')
                 if st.button('Run retry' if not parent.get('retry_clips') else 'Resume retry',key=prefix+'run_retry',disabled=disabled):
                     try:
@@ -66,7 +68,9 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
                 preferred=next((i for i in candidates if job['clips'][i]['interval']==job.get('preferred_test_interval')),candidates[0])
                 chosen=st.selectbox('Unfinished test clip',candidates,index=candidates.index(preferred),format_func=lambda i:f"{job['clips'][i]['interval'][0]:g}–{job['clips'][i]['interval'][1]:g} s",key=prefix+'one_clip_index')
                 a,b=job['clips'][chosen]['interval']
-                st.write(dict(request_count=1,original_video_intervals_s=[[a,b]],model=plan['model'],effective_video_fps=fps,request_timeout_ms=timeout_s*1000))
+                st.write(f"One request · {a:g}–{b:g} seconds")
+                with st.expander("Test request details"):
+                    st.write(dict(request_count=1,original_video_intervals_s=[[a,b]],model=plan['model'],effective_video_fps=fps,request_timeout_ms=timeout_s*1000))
                 st.caption('Preview locally to choose clear live play. After the test, inspect the saved timestamps and clips in the editors before resuming the match. No boundary requests run during this test. Selecting a failed interval explicitly retries that original clip once with the chosen model.')
                 if st.button('Preview test clip (local only)',key=prefix+'preview_one'):
                     try:st.video(str(review_clip(game['video_path'],a,b)))
@@ -87,6 +91,6 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
         try:
             with st.spinner('Analyzing clips sequentially; saving each result…'):
                 run_match(store,plan,create_backend(video_fps=fps,timeout_s=timeout_s,model=plan['model']),
-                          first_clips=test_count if test else None,on_progress=lambda j:display.write(progress_summary(j)))
+                          first_clips=test_count if test else None,on_progress=lambda j:display.progress(sum(t['status']=='completed' for t in j['clips']) / total, text='Processing clips and saving drafts…'))
             st.rerun()
         except (ValueError,OSError) as exc:st.error(str(exc))
