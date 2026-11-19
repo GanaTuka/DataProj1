@@ -18,7 +18,7 @@ def parse_drafts(response,game,start,end):
             skipped.append(dict(event=index,reason='Replay or uncertain live/team sequence'));continue
         base=dict(raw,shots=[])
         try:
-            parent=parse_initial(dict(possessions=[base],clip_observations=response.get('clip_observations','')),game,start,end)
+            parent=parse_initial(dict(possessions=[base],clip_observations=response.get('clip_observations','')),game,start,end,draft=True)
         except (ValueError,TypeError,KeyError) as exc:
             skipped.append(dict(event=index,reason=str(exc)));continue
         candidates.extend(parent)
@@ -29,7 +29,7 @@ def parse_drafts(response,game,start,end):
             if not isinstance(shot,dict):
                 skipped.append(dict(event=index,shot=shot_index,reason='Invalid shot object'));continue
             try:
-                pair=parse_initial(dict(possessions=[dict(base,shots=[shot])],clip_observations=''),game,start,end)
+                pair=parse_initial(dict(possessions=[dict(base,shots=[shot])],clip_observations=''),game,start,end,draft=True)
                 candidates.extend(pair[1:])
             except (ValueError,TypeError,KeyError) as exc:
                 skipped.append(dict(event=index,shot=shot_index,reason=str(exc)))

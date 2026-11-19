@@ -118,6 +118,16 @@ def convert_response(response,mode,offset,duration,allow_partial=False):
         a,b=item.get('evidence_start_s'),item.get('evidence_end_s')
         item['evidence_start_s']=time(a);item['evidence_end_s']=time(b)
         if b<=a:raise ValueError('Evidence interval must have positive duration')
+    def fields(record,event,shot=None):
+        kept=[]
+        for field in record['fields']:
+            try:evidence(field)
+            except ValueError as exc:
+                if not allow_partial:raise
+                skipped.append(dict(event=event,shot=shot,field=field.get('field_name'),reason=str(exc)))
+                continue
+            kept.append(field)
+        record['fields']=kept
     try:
         if mode=='initial':
             valid=[]
@@ -129,13 +139,13 @@ def convert_response(response,mode,offset,duration,allow_partial=False):
                     location=f'possessions[{index}].end_s'
                     p['end_s']=time(p.get('end_s'))
                     if p['end_s']<=p['start_s']:raise ValueError('Possession interval must have positive duration')
-                    for f in p['fields']:evidence(f)
+                    fields(p,index)
                     shots=[]
                     for n,shot in enumerate(p['shots']):
                         try:
                             location=f'possessions[{index}].shot.video_s'
                             shot['video_s']=time(shot.get('video_s'))
-                            for f in shot['fields']:evidence(f)
+                            fields(shot,index,n)
                         except (ValueError,KeyError,TypeError,AttributeError) as exc:
                             if not allow_partial:raise
                             skipped.append(dict(event=index,shot=n,reason=str(exc)))

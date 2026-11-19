@@ -25,7 +25,7 @@ def skeleton(kind,rid,start,end=None,parent=None,partial=False):
         shot_type='unknown',dribble_move='unknown',pressure='unknown',result='unknown',game_clock='',shot_clock_s=None,live_status='unknown')
 
 
-def parse_initial(response,game,start,end):
+def parse_initial(response,game,start,end,*,draft=False):
     if not isinstance(response,dict) or not isinstance(response.get('possessions'),list):raise ValueError('Initial output requires possessions[]')
     if not isinstance(response.get('clip_observations'),str):raise ValueError('Initial output requires clip_observations')
     proposals=[];seen=set()
@@ -35,9 +35,13 @@ def parse_initial(response,game,start,end):
         names=[v.get('field_name') for v in values if isinstance(v,dict)]
         if len(names)!=len(values) or len(set(names))!=len(names):raise ValueError('Missing or duplicate initial fields')
         missing=REQUIRED_FIELDS[kind]-set(names)
-        if missing:raise ValueError(f'{kind} {row["id"]}: missing required fields: {", ".join(sorted(missing))}. Response retained in run audit; use unknown with evidence when uncertain.')
+        if missing and not draft:raise ValueError(f'{kind} {row["id"]}: missing required fields: {", ".join(sorted(missing))}. Response retained in run audit; use unknown with evidence when uncertain.')
         if not set(names)<=PROPOSED_FIELDS[kind]:raise ValueError('Unsupported field in initial proposal')
         items=[dict(v,kind=kind,record_id=row['id']) for v in values]
+        # Human review is application policy. A model cannot waive it for a draft.
+        for item in items:
+            if item.get('needs_review') is False:
+                item['needs_review']=True
         items=validate_response(dict(suggestions=items),{(kind,row['id']):row},start,end,1)
         for item in items:
             if item['evidence_end_s']<=lo or item['evidence_start_s']>=hi:raise ValueError('Field evidence does not overlap the proposed possession')

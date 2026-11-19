@@ -47,6 +47,24 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(self.s.records('pol','shot')[0]['possession_id'],row['id'])
         self.assertEqual(save_pending_drafts(self.s,'pol')['shots_saved'],0)
 
+    def test_model_cannot_waive_review_or_discard_valid_draft(self):
+        raw=convert_response(response(),'initial',120,12)
+        raw['possessions'][0]['fields'][0]['needs_review']=False
+        rows,skipped=parse_drafts(raw,self.game,120,132)
+        self.assertFalse(skipped)
+        self.assertTrue(rows[0]['fields'][0]['needs_review'])
+        self.assertIs(raw['possessions'][0]['fields'][0]['needs_review'],False)
+
+    def test_invalid_field_evidence_keeps_valid_event_without_label(self):
+        raw=response()
+        for f in raw['possessions'][0]['shots'][0]['fields']:
+            f['evidence_end_s']=f['evidence_start_s']
+        data=convert_response(raw,'initial',120,12,allow_partial=True)
+        rows,skipped=parse_drafts(data,self.game,120,132)
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[1]['record']['shot_type'],'unknown')
+        self.assertFalse(rows[1]['fields'])
+        self.assertTrue(data['timestamp_skips'])
     def test_invalid_shot_skipped_valid_possession_saved(self):
         raw=convert_response(response(),'initial',120,12)
         raw['possessions'][0]['shots'][0]['video_s']=150
