@@ -25,7 +25,7 @@ def skeleton(kind,rid,start,end=None,parent=None,partial=False):
         shot_type='unknown',dribble_move='unknown',pressure='unknown',result='unknown',game_clock='',shot_clock_s=None,live_status='unknown')
 
 
-def parse_initial(response,game,start,end,*,draft=False):
+def parse_initial(response,game,start,end,*,draft=False,categories=None):
     if not isinstance(response,dict) or not isinstance(response.get('possessions'),list):raise ValueError('Initial output requires possessions[]')
     if not isinstance(response.get('clip_observations'),str):raise ValueError('Initial output requires clip_observations')
     proposals=[];seen=set()
@@ -42,13 +42,32 @@ def parse_initial(response,game,start,end,*,draft=False):
         for item in items:
             if item.get('needs_review') is False:
                 item['needs_review']=True
-        items=validate_response(dict(suggestions=items),{(kind,row['id']):row},start,end,1)
+        invalid={}
+        if draft:
+            from .schema import ACTIONS,DRIBBLE_MOVES,SHOT_TYPES,ENDINGS,RESULTS,ZONES,PRESSURES
+            options=dict(primary_action=ACTIONS,dribble_move=DRIBBLE_MOVES,shot_type=SHOT_TYPES,ending=ENDINGS,
+                         result=RESULTS,zone=ZONES,pressure=PRESSURES,player=[*game['roster'],'unknown'])
+            for item in items:
+                name=item['field_name']
+                if name in options and item.get('suggested_value') not in options[name]:
+                    invalid[name]=item.get('suggested_value')
+                    item.update(suggested_value='unknown',uncertainty_reason='Model returned an unsupported '+name+' label.')
+        items=validate_response(dict(suggestions=items),{(kind,row['id']):row},start,end,1,categories)
         for item in items:
-            if item['evidence_end_s']<=lo or item['evidence_start_s']>=hi:raise ValueError('Field evidence does not overlap the proposed possession')
+            if item['field_name'] in invalid:item['candidate_label']=invalid[item['field_name']]
+            if not (kind=='shot' and item['field_name']=='result') and (item['evidence_end_s']<=lo or item['evidence_start_s']>=hi):raise ValueError('Field evidence does not overlap the proposed possession')
             if partial and item['field_name']=='primary_action':
                 item.update(suggested_value='unknown',uncertainty_reason='Full possession is outside this clip; primary action requires wider context.')
             if partial and item['field_name']=='complete':item['suggested_value']=False
         projected=dict(row,**{v['field_name']:v['suggested_value'] for v in items})
+        if draft and kind=='shot':
+            from .plays import potential_value
+            implied=potential_value(projected)
+            if projected.get('attempt_kind')=='free_throw' or (projected.get('value') is not None and implied!=projected['value']):
+                for field in items:
+                    if field['field_name']=='value' and field['suggested_value']!=implied:
+                        field.update(suggested_value=implied,uncertainty_reason='Potential points follow the attempt kind and release location.')
+                projected['value']=implied
         validate_record(kind,projected,game)
         return items,projected
     for raw in response['possessions']:
@@ -64,15 +83,23 @@ def parse_initial(response,game,start,end,*,draft=False):
         for key in ('start_obscured','end_obscured'):
             if type(raw.get(key,False)) is not bool:raise ValueError('Obscured boundary flags must be boolean')
         boundaries=dict(start_known=not (raw['starts_before_clip'] or raw.get('start_obscured',False) or a<=start+.04),
-                        end_known=not (raw['ends_after_clip'] or raw.get('end_obscured',False) or b>=end-.04),clip_start_s=start,clip_end_s=end)
+                        end_known=not (raw['ends_after_clip'] or raw.get('end_obscured',False) or b>=end-.04),clip_start_s=start,clip_end_s=end,start_obscured=raw.get('start_obscured',False),end_obscured=raw.get('end_obscured',False))
         partial=not (boundaries['start_known'] and boundaries['end_known'])
         pid=_id(game['id'],'possession',a,round(b,3))
         if pid in seen:raise ValueError('Duplicate event in initial response')
         seen.add(pid)
         row=skeleton('possession',pid,a,b,partial=partial)
+        row['dribble_sequence']=raw.get('dribble_sequence',[])
+        if not isinstance(row['dribble_sequence'],list):raise ValueError('Expected chronological move list')
+        if categories and any(m.get('move') not in categories['dribble_move'] for m in row['dribble_sequence'] if isinstance(m,dict)):
+            raise ValueError('Disabled move in sequence')
         items,projected=fields(raw,'possession',row,a,b,partial)
         boundary_flags=['Possession boundary outside clip or obscured; incomplete, inspect wider original context'] if partial else []
         if raw['live_status']!='live':boundary_flags.append('Live/replay status is uncertain; human review required')
+        boundaries.update(control_gain_s=a if boundaries['start_known'] else None,
+                          control_end_s=b if boundaries['end_known'] else None,
+                          starts_before_clip=raw['starts_before_clip'],ends_after_clip=raw['ends_after_clip'],
+                          observation=raw['observable_evidence'])
         props=dict(kind='possession',id=pid,record=row,fields=items,evidence=dict(start_s=a,end_s=b,note=raw['observable_evidence'],team_evidence=raw['team_evidence']),
                    flags=boundary_flags,partial=partial,boundaries=boundaries,live_status_suggestion=raw['live_status'],needs_review=True)
         proposals.append(props)
@@ -85,6 +112,13 @@ def parse_initial(response,game,start,end,*,draft=False):
             if sid in seen:raise ValueError('Duplicate release in initial response')
             seen.add(sid)
             shotrow=skeleton('shot',sid,t,parent=pid)
+            for key in ('release_interval','outcome_interval','release_estimated'):
+                if shot.get(key) is not None:shotrow[key]=shot[key]
+            shotrow['attempt_kind']=shot.get('attempt_kind','field_goal')
+            if shotrow['attempt_kind']=='free_throw':shotrow.update(value=1,shot_type='free_throw')
+            if shot.get('waved_off') is not None:
+                if type(shot['waved_off']) is not bool:raise ValueError('Invalid waved-off flag')
+                shotrow['waved_off']=shot['waved_off']
             shotfields,shotprojected=fields(shot,'shot',shotrow,a,b)
             projected_shots.append(shotprojected)
             proposals.append(dict(kind='shot',id=sid,record=shotrow,fields=shotfields,

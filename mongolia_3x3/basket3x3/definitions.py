@@ -2,19 +2,9 @@
 POLICY_VERSION = '3x3-temporal-v1'
 POLICY = '''Analyze the entire possession, not just a release frame. Return brief observable
 video evidence, never hidden reasoning or self-reported accuracy probabilities.
-ISOLATION: the handler individually attacks during the final shot/advantage-creating
-phase, with no teammate screen directly creating that advantage. Ball ownership,
-several seconds of dribbling or no screen in a single frame are insufficient.
-ON_BALL_SCREEN: a teammate establishes a screening position in the on-ball defender's
-path, and the handler uses it for an advantage. Contact is not required; a nearby
-teammate or a defensive switch alone is insufficient.
-PULL_UP: visible dribble -> gather -> upward shooting motion -> release. No complete
-stop or same-spot landing is required.
-CATCH_AND_SHOOT: visible catch -> shooting motion without an intervening dribble.
-STEP_BACK: visible backward step/hop creating separation before the shot; exclude
-camera movement, in-air fadeaway, and defender retreat.
-PULL_BACK_DRIBBLE: retreat while keeping the dribble alive to create space/reset;
-it need not result in a shot. A step-back may also be a pull-up. Use separate fields.
+Use enabled category_definitions for tactics, shot mechanics and moves. Record each
+separately. A move can create a shot of any supported mechanical type. A defender
+switch or nearby teammate alone does not establish use of a screen.
 Primary action is the action directly creating the final shot or decisive advantage.
 Screen -> immediate pull-up: on_ball_screen + pull_up.
 Individual attack -> pull-up: isolation + pull_up only with the full required evidence.
@@ -29,6 +19,14 @@ prove correctness. Do not invent identities, clocks, points, outcomes or shot ev
 Unknown is not false. No scoreboard change is not proof of a miss. Detect cuts,
 interruptions and replays when evidence allows; otherwise live_status=unknown. Do not
 count a replay again. Preserve IDs. Suggest corrections only for supplied records.
+Return local release_interval and outcome_interval separately when observable. Use null for absent intervals. If release is visible only within a plausible interval, leave the exact video_s null.
+Identify free throws separately from field goals and exclude waved-off releases. A miss earns zero attempt points even on a two-point attempt. Inspect feet relative to the arc at release, then follow ball flight, rim and subsequent control. A cut can hide the result without hiding location. Keep multiple free throws and putbacks separate. Never infer a play total from one shot unless the scoring sequence is complete.
+A missed shot alone does not end control. Keep offensive rebounds and subsequent
+attempts together. Describe gaining control and the observable ending (opponent
+control, turnover, made basket or period end). A whistle alone need not end control;
+include linked free throws where visible. For every possession include ending,
+points and completeness when supported. List chronological dribble_sequence with
+local timestamps when visible, otherwise null. Use the supplied category definitions.
 Check dribble/catch contradictions, links, outcome/points conflicts, possible missing
 shots and replay duplicates. These flags are not proof of a replacement label.
 Never automatically verify labels or overwrite human decisions. Model agreement is

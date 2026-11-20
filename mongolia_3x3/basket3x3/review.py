@@ -50,6 +50,26 @@ def read_csv(path, kind):
         for line, row in enumerate(reader, 2):
             if None in row or any(v is None for v in row.values()):
                 raise ValueError(f'{kind} CSV line {line}: malformed row')
+            for field in ('dribble_sequence','ai_reported_fields','ai_boundaries','boundary_evidence','release_interval','outcome_interval'):
+                if field in row:
+                    if not row[field]:row.pop(field)
+                    else:
+                        try:row[field]=json.loads(row[field])
+                        except ValueError:
+                            # Earlier exports used Python's representation for nested metadata.
+                            import ast
+                            try:row[field]=ast.literal_eval(row[field])
+                            except (ValueError,SyntaxError):raise ValueError(f'Invalid structured {field} on line {line}') from None
+                        expected=dict if field=='ai_boundaries' else list
+                        if not isinstance(row[field],expected):raise ValueError(f'Invalid {field} on line {line}')
+            for field in ('waved_off','human_edited','ai_generated','attempts_complete'):
+                if field in row:
+                    flag=row[field].strip().lower()
+                    if flag not in ('true','false','1','0',''):raise ValueError(f'Invalid {field} on line {line}')
+                    if flag:row[field]=flag in ('true','1')
+                    else:row.pop(field)
+            for field in ('awarded_points','potential_value','play_points','known_points','scoring_conflict','attempt_id'):
+                row.pop(field,None)
             for field in NUMBERS & row.keys():
                 value = row[field].strip()
                 row[field] = None if blank(value) else float(value)
@@ -114,12 +134,14 @@ def validate_bundle(game, possessions, shots):
         if p.get('live_status','unknown')!='live' and not game.get('synthetic'):
             add('warning','possession',p['id'],'live_status','Live/replay/cut status needs review; do not count replay events twice')
         if p.get('replay_of'):add('warning','possession',p['id'],'duplicate_event','Possible replay of '+str(p['replay_of']))
+        from .plays import eligible,awarded
+        linked=[s for s in linked if eligible(s)]
         made=[s for s in linked if s.get('result')=='made']
-        fg=sum(s['value'] for s in made if s.get('value') in (1,2))
+        fg=sum(awarded(s) or 0 for s in made)
         pts=p.get('points')
         if pts is not None and isinstance(pts,(int,float)) and fg>pts:
             add('error','possession',p['id'],'points','Made field-goal points exceed possession points')
-        if len(made)>1:add('error','possession',p['id'],'outcomes','Multiple made field goals in one possession; review links/replays')
+        if sum(s.get('attempt_kind','field_goal')=='field_goal' for s in made)>1:add('error','possession',p['id'],'outcomes','Multiple made field goals in one possession; review links/replays')
         if p.get('ending')=='defensive_rebound' and made:
             add('error','possession',p['id'],'outcomes','Defensive-rebound ending conflicts with linked made field goal')
         if p.get('ending')=='made_basket' and linked and not made:
@@ -219,5 +241,8 @@ def import_csvs(store,gid,possessions_path,shots_path):
 
 def csv_text(rows,kind):
     keys=list(dict.fromkeys(['id',*FIELDS[kind],'status','annotator','notes','revision',*(k for r in rows for k in r)]))
-    out=io.StringIO();w=csv.DictWriter(out,fieldnames=keys);w.writeheader();w.writerows(rows)
+    if kind=='possession':
+        from .schema import primary_action
+        rows=[dict(r,primary_action=primary_action(r)) for r in rows]
+    out=io.StringIO();w=csv.DictWriter(out,fieldnames=keys);w.writeheader();w.writerows({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else v for k,v in r.items()} for r in rows)
     return out.getvalue()

@@ -6,6 +6,7 @@ import uuid
 from time import monotonic
 from datetime import datetime, timezone
 from pathlib import Path
+from .categories import snapshot
 from .definitions import POLICY, POLICY_VERSION
 from .inference import validate_response
 from .initial import parse_initial, save_proposals_locked
@@ -42,7 +43,8 @@ def prepare_pilot(store,gid,start,end,model,video_fps=8,max_seconds=60,timeout_s
         clip_sha256=file_hash(clip),clip_bytes=clip.stat().st_size,start_s=float(start),end_s=float(end),
         source_path=str(source.resolve()),source_stat=dict(size=stat.st_size,mtime_ns=stat.st_mtime_ns),
         possessions=ps,shots=ss,policy_version=POLICY_VERSION,generation_request_limit=1,retries=0)
-    identity={k:plan[k] for k in ('game_id','mode','model','video_fps','clip_sha256','start_s','end_s','policy_version','possessions','shots')}
+    plan['categories']=snapshot(store)
+    identity={k:plan[k] for k in ('game_id','mode','model','video_fps','clip_sha256','start_s','end_s','policy_version','categories','possessions','shots')}
     plan['request_key']=hashlib.sha256(json.dumps(identity,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     return plan
 
@@ -62,6 +64,8 @@ def reset_failed_pilot(store,request_key):
 def run_pilot(store,plan,backend):
     """Call exactly one of backend.propose/analyze; never invoke the two-pass runner."""
     gid=plan['game_id'];game=store.game(gid);start,end=plan['start_s'],plan['end_s']
+    categories=snapshot(store)
+    if plan.get('categories', categories)!=categories:raise ValueError('Label categories changed. Prepare a fresh preview.')
     if backend.model!=plan['model'] or backend.video_fps!=plan['video_fps']:raise ValueError('Model or sampling changed; prepare and review the pilot again')
     if backend.request_timeout_ms!=plan.get('request_timeout_ms'):raise ValueError('Timeout changed; prepare and review the pilot again')
     if end-start>backend.max_video_seconds:raise ValueError('Pilot exceeds the configured clip limit')
@@ -73,6 +77,8 @@ def run_pilot(store,plan,backend):
     ps,ss=_snapshot(store,gid,start,end)
     if ps!=plan['possessions'] or ss!=plan['shots']:raise ValueError('Annotations changed after preview; prepare again')
     if plan['mode']=='initial' and not plan.get('save_as_drafts') and store.records(gid,'possession'):raise ValueError('Match now has annotations; prepare a correction pilot')
+    if plan.get('attempt_id') and not any(s['id']==plan['attempt_id'] and s['possession_id']==plan.get('target_id') for s in ss):
+        raise ValueError('Selected attempt is outside the previewed interval')
     if pilot_status(store,plan['request_key']) not in (None,'ready'):raise ValueError('This pilot was already submitted or is running. No duplicate request was sent.')
     saved=backup(store)
     run_id=uuid.uuid4().hex;stamp=datetime.now(timezone.utc).isoformat()
@@ -83,7 +89,7 @@ def run_pilot(store,plan,backend):
         elif old is None:store.db.execute('INSERT INTO pilot_requests(request_key,game_id,run_id,status) VALUES (?,?,?,?)',(plan['request_key'],gid,run_id,'running'))
         else:raise ValueError('Pilot already submitted; no duplicate generation was sent')
     audit=dict(run_id=run_id,workflow='single_request_pilot',mode=plan['mode'],request_key=plan['request_key'],
-        analysis_timestamp=stamp,policy_version=POLICY_VERSION,backup=str(saved),requested_model=plan['model'],
+        analysis_timestamp=stamp,categories=categories,policy_version=POLICY_VERSION,backup=str(saved),requested_model=plan['model'],
         backend_version=backend.version,media={k:plan[k] for k in ('clip_path','clip_sha256','clip_bytes','source_path','start_s','end_s','video_fps')},
         effective_video_fps=backend.video_fps,request_timeout_ms=backend.request_timeout_ms,
         generation_request_limit=1,automatic_retries=0,executed_calls=[],executed_call_details=[],suggestion_ids=[])
@@ -93,6 +99,22 @@ def run_pilot(store,plan,backend):
         field_options=dict(primary_action=ACTIONS,shot_type=SHOT_TYPES,dribble_move=DRIBBLE_MOVES,ending=ENDINGS,result=RESULTS,zone=ZONES,pressure=PRESSURES,player=[*game['roster'],'unknown']),
         media=dict(type='video',path=plan['clip_path'],original_start_s=start,original_end_s=end,timestamp_offset_s=start),
         instruction='One-request pilot only. No second pass. Retain ambiguous labels as unknown and needs_review=true.')
+    request['category_definitions']=categories['definitions']
+    request['field_options'].update({field:list(values) for field,values in categories['definitions'].items()})
+    if plan.get('target_id'):
+        pid=plan['target_id']
+        request['possessions']=[p for p in ps if p['id']==pid]
+        request['shots']=[s for s in ss if s['possession_id']==pid]
+        records={(k,r['id']):r for k,rows in [('possession',request['possessions']),('shot',request['shots'])] for r in rows}
+        request['instruction']+=' Review this entire possession and its lead-up. Suggest observed control start/end and complete if visible, and explain missing boundaries. Return only requested record IDs.'
+    if plan.get('attempt_id'):
+        sid=plan['attempt_id']
+        request['shots']=[s for s in request['shots'] if s['id']==sid]
+        if not request['shots']:raise ValueError('Target release outside supplied footage')
+        records={('shot',sid):request['shots'][0]}
+        request['shot_context']=True
+        audit['attempt_id']=sid
+        request['instruction']='Report context_status as keep_looking only when later frames could resolve this release. Use next_control_visible when the next control is seen, broadcast_cut when the broadcast hides the finish, and resolved when the shot is settled. Inspect this single live release. Suggest zone from feet relative to the arc at release, and result independently from flight, rim, rebound or reliable subsequent control. Return shot fields only. Use result evidence times for the outcome. If the rim is off camera or broadcast cuts away, say so.'
     if plan.get('boundary_target'):
         request['boundary_target']=plan['boundary_target']
         request['instruction']+=' Locate the missing or obscured boundary of this existing event in the wider video. Keep it incomplete if not visible.'
@@ -117,12 +139,12 @@ def run_pilot(store,plan,backend):
         if plan['mode']=='initial':
             if plan.get('save_as_drafts'):
                 from .drafts import parse_drafts
-                candidates,skipped=parse_drafts(response,game,start,end)
+                candidates,skipped=parse_drafts(response,game,start,end,categories['definitions'])
                 skipped.extend(response.get("timestamp_skips",[]))
             else:candidates=parse_initial(response,game,start,end)
         else:
-            items=validate_response(response,records,start,end,1)
-            clipped={p['id'] for p in ps if p['start_s']<start or p['end_s']>end}
+            items=validate_response(response,records,start,end,1,categories['definitions'])
+            clipped={p['id'] for p in request['possessions'] if not plan.get('attempt_id') if p['start_s']<start or p['end_s']>end}
             audit['incomplete_possessions']=sorted(clipped)
             for item in items:
                 if item['kind']=='possession' and item['record_id'] in clipped:
@@ -153,6 +175,20 @@ def run_pilot(store,plan,backend):
                         item['evidence_start_s'],item['evidence_end_s'],backend.version,item['observable_evidence'],'AI',
                         dict(item,**metadata,pass_number=1,evidence_method='video_model'),_commit=False)
                     audit['suggestion_ids'].append(seq)
+            if plan.get('attempt_id'):
+                shot=records[('shot',plan['attempt_id'])]
+                updates={}
+                for field in items:
+                    name=field['field_name']
+                    if name in ('result','zone') and shot.get(name)=='unknown' and field['suggested_value']!='unknown' and not field['uncertainty_reason']:
+                        updates[name]=field['suggested_value']
+                        if name=='result':updates['outcome_interval']=[field['evidence_start_s'],field['evidence_end_s']]
+                if updates and shot.get('ai_generated') and not shot.get('human_edited') and shot['status']=='draft' and shot['revision']==shot.get('ai_saved_revision',1):
+                    from .plays import potential_value
+                    if 'zone' in updates and shot.get('value') is not None and potential_value(dict(shot,zone=updates['zone']))!=shot['value']:
+                        audit['zone_conflict']='Suggested release location conflicts with stored attempt value; kept as a suggestion.'
+                        updates.pop('zone')
+                    if updates:store._save_locked(gid,'shot',dict(shot,**updates,ai_saved_revision=shot['revision']+1),shot['revision'])
             store.db.execute("UPDATE pilot_requests SET status='completed' WHERE request_key=?",(plan['request_key'],))
         audit['status']='completed'
         return audit

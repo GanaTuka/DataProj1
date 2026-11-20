@@ -3,6 +3,10 @@ from collections import defaultdict
 from math import sqrt
 
 
+from .plays import eligible,awarded
+from .schema import primary_action
+
+
 def wilson(made, attempts):
     if not attempts:
         return None, None
@@ -14,34 +18,40 @@ def wilson(made, attempts):
     return max(0, center-radius), min(1, center+radius)
 
 
-def shot_summary(shots, possessions, group_by="player"):
+def shot_summary(shots, possessions, group_by="player", attempt_kind="field_goal"):
     if group_by not in ("player", "zone", "shot_type", "dribble_move", "pressure", "value"):
         raise ValueError("Unsupported grouping")
     parents = {p["id"] for p in possessions if p["status"] != "excluded" and p.get("live_status") != "replay" and not p.get("replay_of")}
     groups = defaultdict(list)
     for shot in shots:
-        if shot["status"] == "verified" and shot["possession_id"] in parents and shot.get("live_status") != "replay" and not shot.get("replay_of"):
+        if eligible(shot) and shot.get("attempt_kind","field_goal")==attempt_kind and shot["status"] == "verified" and shot["possession_id"] in parents and shot.get("live_status") != "replay" and not shot.get("replay_of"):
             groups[str(shot.get(group_by,"unknown"))].append(shot)
     output = []
     for name, rows in sorted(groups.items()):
         known = [s for s in rows if s["result"] in ("made", "missed")]
         n = len(known)
         made = sum(s["result"] == "made" for s in known)
-        points = sum(s["value"] for s in known if s["result"] == "made")
+        values=[awarded(s) for s in known]
+        points=sum(values) if None not in values else None
         lo, hi = wilson(made, n)
         output.append(dict(group=name, attempts=n, made=made, unknown_results=len(rows)-n,
                            fg_pct=100*made/n if n else None, fg_points=points,
-                           fg_points_per_attempt=points/n if n else None,
+                           fg_points_per_attempt=points/n if n and points is not None else None,
                            ci_low_pct=100*lo if lo is not None else None,
                            ci_high_pct=100*hi if hi is not None else None))
+    if attempt_kind=="free_throw":
+        for row in output:
+            for key in ("fg_pct","fg_points","fg_points_per_attempt"):row[key.replace("fg_","ft_")]=row.pop(key)
     return output
 
 
-def tactic_summary(possessions):
+def tactic_summary(possessions,shots=()):
+    from .plays import scoring
     groups = defaultdict(list)
     for p in possessions:
+        p=dict(p,points=scoring(p,shots)["play_points"])
         if p["status"] == "verified" and p["complete"] is True and p["points"] is not None and p.get("live_status") != "replay" and not p.get("replay_of"):
-            groups[p.get("primary_action", p.get("action", "unknown"))].append(p)
+            groups[primary_action(p)].append(p)
     return [dict(action=k, possessions=len(v), points=sum(p["points"] for p in v),
                  points_per_possession=sum(p["points"] for p in v)/len(v),
                  turnover_pct=100*sum(p["ending"] == "turnover" for p in v)/len(v))

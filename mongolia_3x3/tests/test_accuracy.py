@@ -76,7 +76,7 @@ class AccuracyTests(unittest.TestCase):
         seq=self.s.add_suggestion('g','possession','001','primary_action','on_ball_screen',5,15,'ai','Test evidence','AI')
         self.s.review_field('g','possession','001','primary_action','accepted',5,15,'human','Test review',1,seq)
         row=self.s.records('g','possession')[0]
-        self.assertEqual(row['action'],'isolation');self.assertEqual(row['primary_action'],'on_ball_screen')
+        self.assertEqual(row['legacy_action'],'isolation');self.assertEqual(row['action'],'on_ball_screen');self.assertEqual(row['primary_action'],'on_ball_screen')
         self.assertEqual(row['status'],'draft')
         self.s.review_field('g','possession','001','dribble_move','edited',5,15,'human','Test review',2,edited_value='pull_back_dribble')
         self.assertFalse(any(f['field']=='primary_action' for q in queue(self.s,'g') for f in q['flags']))

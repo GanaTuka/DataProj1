@@ -30,10 +30,11 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
     completed=sum(t['status']=='completed' for t in job['clips']) if job else 0
     pending=sum(t['status'] not in ('completed','failed') for t in job['clips']) if job else total
     retry_count=sum(len(retry_preview(store,job,i)) for i,t in enumerate(job['clips']) if t['status']=='failed') if job else 0
+    extension_retries=sum(t['status']=='failed' for t in job['extras']) if job else 0
     boundary_budget = max(0, extras - (job['extra_attempts'] if job else 0))
     st.progress(completed / total, text=f"{completed} of {total} clips processed")
-    st.write(f"{pending} unattempted clips · {retry_count} retry requests · up to {boundary_budget} boundary checks")
-    st.caption(f"Up to {pending + retry_count + boundary_budget} remaining requests. Each may incur charges. Progress is saved after each clip.")
+    st.write(f"{pending} unattempted clips · {retry_count} retry requests · {extension_retries} optional boundary retries · up to {boundary_budget} boundary checks")
+    st.caption(f"Up to {pending + retry_count + boundary_budget + extension_retries} remaining requests. Each may incur charges. Progress is saved after each clip.")
     with st.expander("Processing details"):
         st.write(f"{plan['model']} · {fps:g} fps · {timeout_s} seconds timeout · {length:g}-second clips with {overlap:g} seconds overlap")
         st.caption(f"The opening test sends up to {test_count} requests. Resume analysis processes unattempted clips. Failed clips require a separate retry. Keep the dashboard open during analysis.")
@@ -45,6 +46,15 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
             st.json(dict(clips=job['clips'],boundary_checks=job['extras'],unresolved_boundaries=job.get('unresolved_boundaries',[]),boundary_skipped=job.get('boundary_skipped',[])),expanded=False)
     disabled=not state['ready'] or length>state['settings'].get('GEMINI_MAX_VIDEO_SECONDS',60) or bool(job and job['status']=='running')
     if job:
+        for i,task in enumerate(job['extras']):
+            if task['status']=='failed':
+                a,b=task['interval']
+                st.write(f'Failed boundary check · {a:g}–{b:g} s · {task.get("error","")}')
+                if st.button(f'Retry boundary check {a:g}–{b:g} s (1 request)',key=prefix+f'extra_{i}',disabled=disabled):
+                    try:
+                        run_match(store,plan,create_backend(video_fps=fps,timeout_s=timeout_s,model=plan['model']),extension_index=i)
+                        st.rerun()
+                    except (ValueError,OSError) as exc:st.error(str(exc))
         failed=[i for i,t in enumerate(job['clips']) if t['status']=='failed']
         if failed:
             with st.expander('Retry failed clips',expanded=True):

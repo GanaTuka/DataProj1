@@ -100,7 +100,7 @@ def _records(store,gid,pid):
     return parent,[s for s in store.records(gid,'shot') if s['possession_id']==pid]
 
 
-def validate_response(response,records,start,end,pass_number):
+def validate_response(response,records,start,end,pass_number,categories=None):
     """Reject malformed/unlinked evidence, require explicit uncertainty and alternatives."""
     if not isinstance(response,dict) or not isinstance(response.get('suggestions'),list):raise ValueError('Backend must return an object containing suggestions[]')
     result=[];seen=set()
@@ -120,6 +120,12 @@ def validate_response(response,records,start,end,pass_number):
         if not isinstance(item['uncertainty_reason'],str):raise ValueError('uncertainty_reason must be text')
         if item['needs_review'] is not True:raise ValueError('All AI proposals must need human review')
         item['candidate_label']=item['suggested_value']
+        if categories and key[2] in categories and not isinstance(item['suggested_value'],str):raise ValueError('Invalid suggested label')
+        if categories and key[2] in categories and item['suggested_value'] not in categories[key[2]]:
+            from .categories import DEFINITIONS
+            if item['suggested_value'] not in DEFINITIONS[key[2]]:raise ValueError('Invalid suggested label')
+            item['uncertainty_reason']='Returned label is outside the enabled categories.'
+            item['suggested_value']='unknown'
         if pass_number==2:
             candidates=item.get('candidate_evidence')
             if not isinstance(candidates,list) or len(candidates)<2 or any(not isinstance(c,dict) or not {'label','evidence','missing_evidence'}<=c.keys() or not str(c['evidence'] or c['missing_evidence']).strip() for c in candidates):
@@ -174,9 +180,14 @@ def analyze_possession(store,gid,pid,settings=None,backend=None):
         stat=Path(game['video_path']).stat() if Path(game['video_path']).is_file() else None
         audit['source_stat']={'size_bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns} if stat else None
         request['cut_hints']=media.get('cut_hints',[])
+        from .categories import snapshot
+        audit['categories']=snapshot(store)
+        categories=audit['categories']['definitions']
+        request['category_definitions']=categories
+        request['field_options'].update({k:list(v) for k,v in categories.items()})
         request['label_restriction']='Use supported field_options only. Unsupported labels must remain unknown with original category described in evidence.'
         audit['executed_calls'].append('analyze_pass_1')
-        first=validate_response(backend.analyze(request),records,start,end,1)
+        first=validate_response(backend.analyze(request),records,start,end,1,categories)
         # Contradictory proposals and existing consistency flags require a second look.
         projected={key:dict(row) for key,row in records.items()}
         for item in first:projected[(item['kind'],item['record_id'])][item['field_name']]=item['suggested_value']
@@ -192,7 +203,7 @@ def analyze_possession(store,gid,pid,settings=None,backend=None):
                 request2['media']=frame_packet(game['video_path'],start,end,settings,events+targeted,limit=limit)
                 audit['second_pass_media']=request2['media']
             audit['executed_calls'].append('analyze_pass_2')
-            second=validate_response(backend.analyze(request2),records,start,end,2)
+            second=validate_response(backend.analyze(request2),records,start,end,2,categories)
             for item in second:
                 target=next((s for s in targets if (s['kind'],s['record_id'],s['field_name'])==(item['kind'],item['record_id'],item['field_name'])),None)
                 if target is None:raise ValueError('Second pass returned a field outside its targets')

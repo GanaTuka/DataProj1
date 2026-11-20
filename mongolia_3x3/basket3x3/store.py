@@ -10,11 +10,12 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'records' in tables and 'match_analysis_jobs' not in tables:
+        if 'records' in tables and ('match_analysis_jobs' not in tables or 'label_categories' not in tables):
             from .review import backup
             backup(self)
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
+        CREATE TABLE IF NOT EXISTS label_categories(field TEXT,label TEXT,description TEXT,enabled INTEGER,PRIMARY KEY(field,label));
         CREATE TABLE IF NOT EXISTS review_sources(
           seq INTEGER PRIMARY KEY, game_id TEXT, kind TEXT, path TEXT, sha256 TEXT, backup TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -74,17 +75,28 @@ class Store:
         return json.loads(r[0])
 
     def records(self, game_id, kind):
-        return [dict(json.loads(p), revision=v) for p, v in self.db.execute(
+        rows=[dict(json.loads(p), revision=v) for p, v in self.db.execute(
             "SELECT payload,revision FROM records WHERE game_id=? AND kind=? ORDER BY id", (game_id, kind))]
+
+        if kind=='possession':
+            from .schema import canonical_possession
+            return [canonical_possession(r) for r in rows]
+        return rows
 
     def save(self, game_id, kind, row, expected_revision=0):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             return self._save_locked(game_id, kind, row, expected_revision)
 
-    def _save_locked(self, game_id, kind, row, expected_revision=0):
+    def _save_locked(self, game_id, kind, row, expected_revision=0, *, final_records=None):
         row = {k: v for k, v in row.items() if k != "revision"}
         game = self.game(game_id)
+        if kind == "possession":
+            from .schema import canonical_possession
+            row=canonical_possession(row)
+        if kind=="shot":
+            from .plays import awarded
+            row["awarded_points"]=awarded(row)
         validate_record(kind, row, game)
         prior = self.db.execute("SELECT revision FROM records WHERE game_id=? AND kind=? AND id=?",
                                 (game_id, kind, row["id"])).fetchone()
@@ -92,14 +104,15 @@ class Store:
         if revision != expected_revision:
             raise ValueError("Record changed or ID exists. Reload before saving.")
         if kind == "shot":
-            parents = {p["id"]: p for p in self.records(game_id, "possession")}
+            parents = final_records["possession"] if final_records is not None else {p["id"]: p for p in self.records(game_id, "possession")}
             p = parents.get(row["possession_id"])
             if not p:
                 raise ValueError("Create the linked possession first")
             if not p["start_s"] <= row["video_s"] <= p["end_s"]:
                 raise ValueError("Shot time is outside its possession")
         else:
-            for s in self.records(game_id, "shot"):
+            shots = final_records["shot"].values() if final_records is not None else self.records(game_id,"shot")
+            for s in shots:
                 if s["possession_id"] == row["id"] and not row["start_s"] <= s["video_s"] <= row["end_s"]:
                     raise ValueError("New possession times exclude a linked shot; correct the shot first")
         encoded = json.dumps(row, ensure_ascii=False, allow_nan=False)
@@ -114,14 +127,17 @@ class Store:
         backup(self)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            row=next((r for r in self.records(game_id,kind) if r['id']==rid),None)
-            if not row or row['revision']!=expected_revision or row['status']!='draft':
-                raise ValueError('Only an unchanged draft can be deleted')
-            if kind=='possession' and any(s['possession_id']==rid for s in self.records(game_id,'shot')):
-                raise ValueError('Delete or relink its shots before deleting this possession')
-            self.db.execute('INSERT INTO history(game_id,kind,id,revision,payload) VALUES (?,?,?,?,?)',
-                (game_id,kind,rid,expected_revision+1,json.dumps(dict(row,_deleted=True,_kind=kind))))
-            self.db.execute('DELETE FROM records WHERE game_id=? AND kind=? AND id=?',(game_id,kind,rid))
+            self._delete_draft_locked(game_id,kind,rid,expected_revision)
+
+    def _delete_draft_locked(self,game_id,kind,rid,expected_revision):
+        row=next((r for r in self.records(game_id,kind) if r['id']==rid),None)
+        if not row or row['revision']!=expected_revision or row['status']!='draft':
+            raise ValueError('Only an unchanged draft can be deleted')
+        if kind=='possession' and any(s['possession_id']==rid for s in self.records(game_id,'shot')):
+            raise ValueError('Delete or relink its shots before deleting this possession')
+        self.db.execute('INSERT INTO history(game_id,kind,id,revision,payload) VALUES (?,?,?,?,?)',
+            (game_id,kind,rid,expected_revision+1,json.dumps(dict(row,_deleted=True,_kind=kind))))
+        self.db.execute('DELETE FROM records WHERE game_id=? AND kind=? AND id=?',(game_id,kind,rid))
 
     def field_reviews(self, game_id):
         latest = {}
@@ -153,7 +169,7 @@ class Store:
         number(end_s, "Evidence end", start_s, game['duration_s'])
         if end_s <= start_s: raise ValueError("Evidence interval must have duration")
         parent = row if kind == 'possession' else next(p for p in self.records(game_id, 'possession') if p['id'] == row['possession_id'])
-        if end_s <= parent['start_s'] or start_s >= parent['end_s']:
+        if field not in ('start_s','end_s') and not (kind=='shot' and field=='result' and start_s<=row['video_s']+30 and end_s>=row['video_s']) and (end_s <= parent['start_s'] or start_s >= parent['end_s']):
             raise ValueError("Evidence must overlap this possession")
         return row, dict(start_s=start_s, end_s=end_s, video_path=game['video_path'],
                          reviewer=reviewer, note=note, method='continuous_video_review')
@@ -244,12 +260,14 @@ class Store:
 
     def export(self, game_id):
         from .initial import proposals
+        from .plays import export_rows
+        possessions,shots=export_rows(self,game_id)
         return dict(match_analysis_jobs=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM match_analysis_jobs WHERE game_id=?',(game_id,))],
                     initial_proposals=proposals(self,game_id),
                     initial_proposal_history=[dict(seq=seq,proposal_seq=pid,**json.loads(p)) for seq,pid,p in self.db.execute(
                         'SELECT e.seq,e.proposal_seq,e.payload FROM initial_proposal_events e JOIN initial_proposals p ON p.seq=e.proposal_seq WHERE p.game_id=? ORDER BY e.seq',(game_id,))],
-                    game=self.game(game_id), shots=self.records(game_id, "shot"),
-                    possessions=self.records(game_id, "possession"),
+                    game=self.game(game_id), shots=shots,
+                    possessions=possessions,
                     field_reviews=self.field_reviews(game_id), suggestions=self.suggestions(game_id),
                     analysis_runs=self.audit_rows('analysis_runs',game_id),
                     reference_examples=self.audit_rows('reference_examples',game_id),

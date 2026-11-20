@@ -4,7 +4,7 @@ from collections import Counter
 from .schema import ACTIONS, DRIBBLE_MOVES, SHOT_TYPES, ENDINGS, RESULTS
 
 LABELS=dict(primary_action=ACTIONS,dribble_move=DRIBBLE_MOVES,shot_type=SHOT_TYPES,ending=ENDINGS,result=RESULTS)
-CASES=('clear isolation','clear screen use','screen followed by reset','pull-up','step-back',
+CASES=('user-reported scoring correction','clear isolation','clear screen use','screen followed by reset','pull-up','step-back',
        'pull-back without shot','catch-and-shoot','occluded or ambiguous')
 
 
@@ -62,3 +62,24 @@ def evaluate(store,split='held_out'):
     result['whole_game_separated']=all(len(v)==1 for v in game_splits.values())
     result['split_guidance']='Prefer whole-game separation when enough games are labeled. Same-game disjoint possessions are exploratory, not game-generalization evidence.'
     return result
+
+
+def passage_metrics(passages):
+    """Matched ID sets come from passage review, never nearest-time reassignment."""
+    references=predictions=missed=duplicates=known=comparable=errors=0
+    for passage in passages:
+        shots={s['id']:s for s in passage['predictions']}
+        predictions+=len(shots)
+        known+=sum(s['result'] in ('made','missed') for s in shots.values())
+        for ref in passage['reference_attempts']:
+            references+=1
+            matches=[shots[rid] for rid in ref['matches'] if rid in shots]
+            missed+=not matches
+            duplicates+=max(0,len(matches)-1)
+            if matches and matches[0]['awarded_points'] is not None:
+                comparable+=1
+                errors+=matches[0]['awarded_points']!=ref['points']
+    return dict(passages=len(passages),reference_attempts=references,predicted_attempts=predictions,
+                missed=missed,duplicates=duplicates,known_outcomes=known,
+                known_outcome_pct=100*known/predictions if predictions else None,
+                comparable_attempt_scores=comparable,attempt_score_errors=errors)

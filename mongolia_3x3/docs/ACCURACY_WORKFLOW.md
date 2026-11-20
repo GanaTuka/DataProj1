@@ -264,3 +264,76 @@ current connectivity and model access; it does not validate a video request's sc
 sampling settings, generation quota or content handling.
 
 Pilot HTTP timeout: choose 120 seconds (default) or 300 seconds in the dashboard. Changing it requires a fresh local preview. The SDK receives milliseconds (120000 or 300000). Preview and executed-call audits show the effective timeout and FPS; run and call audits record elapsed seconds on success and failure. A timeout change does not bypass duplicate-submission protection. Submission stays manual, with one SDK attempt and no automatic retry.
+
+## Review saved results
+
+Select the match and open **Event review**. **Recover saved suggestions** reads
+saved responses locally. It associates evidence by stable event ID or a recorded
+reuse mapping, and leaves annotations at their existing revisions. An AI column
+can show a candidate even when truncated footage or ambiguity kept its applicable
+value unknown. Expand the evidence under the player to see both values and their
+timestamps. A blank AI cell means there is no pending suggestion for that field.
+
+The table groups shots under their possession. Select a row to watch the original
+possession plus three seconds on either side. Edit cells and choose **Save table
+edits**, or use **Apply selected suggestions** for supported, resolved fields.
+Use the detailed editor to add or delete events. Points stay blank until known.
+
+**Improve incomplete results → Prepare improvement plan locally** checks the saved responses first. The dashboard then previews targeted requests for checked possessions
+(or unresolved events in the current filter). It uses the model, FPS and timeout
+from Video analysis. Each request includes ten seconds of surrounding footage
+when available. Completed targeted requests are reused while the source, target
+revision, linked shot revisions, model, sampling and category version match.
+Choose **Run targeted analysis** to send the displayed batch. A failed request
+stops the batch and retains earlier results. Review wider-context suggestions
+before applying boundary changes. The full-match resume and boundary budget
+remain in **Video analysis**.
+
+### Storage and vocabulary
+
+Settings → Label categories stores enabled flags and descriptions in an additive
+SQLite table. Category identifiers are stable. Historical records retain disabled
+labels. New pilot audits include the enabled definitions and their content hash.
+The existing `step_back` field value is preserved. A possession can also carry
+`dribble_sequence`, a chronological list of objects with `move` and original
+`video_s` (nullable). CSV exports encode structured metadata as JSON.
+`primary_action` is authoritative. Older rows can supply `action` when the
+canonical field is absent. Saving a possession synchronizes both names and keeps
+any conflicting old value in `legacy_action`. Existing history is retained.
+
+## Plays and scoring
+
+The first tab groups all counted attempts under their possession. Play numbers
+use the possession's first history entry and stay fixed when the chronology
+changes. The internal possession and attempt IDs are included in JSON, CSV and
+tracking manifests. Select a row, replay its original footage, edit the shot
+and choose **Save play**. **Undo last save** checks the affected revisions.
+An independently observed play total can be entered or cleared separately.
+An open total can coexist with known points from linked shots. Free throws
+and field goals have separate percentage denominators. Excluded duplicates,
+replays and waved-off releases do not contribute.
+
+For an unclear release, open **Check shot location and outcome**. A local search
+checks saved evidence before submission. The first interval includes three
+seconds before and six seconds after the estimated release bounds. Each budgeted
+extension adds six seconds after the release, clipped to the source and backend
+limits. A terminal response, sufficient evidence or a provider failure stops
+the batch. Successful intervals remain cached. Source, model, taxonomy and
+release identity are part of the cache key.
+
+### Tracking handoff
+
+In **Reports & export → Tracking dataset · original frames**, prepare and download
+a version 1 manifest. Select an attempt and extract a four-frame sample. The
+manifest records the source hash, stream time base, dimensions, decoded PTS and
+identity transform. Null segment, release interval or outcome interval means it
+has not been established. The flight, rim and background filenames describe
+sampling targets. Inspect the images before using them as examples.
+
+Keep boxes in the separate boxes.json file. Use original-pixel xyxy coordinates
+and the classes player, ball or rim. Unlabeled frames have not been checked.
+Reviewed empty frames are explicit negatives. Model proposals require review
+before becoming reviewed boxes. Track identity is the tuple of tracking run,
+continuous camera segment and track ID. Jersey identity requires separate
+evidence. The match-level split is assigned before frame sampling. No training
+is performed during collection.

@@ -28,14 +28,24 @@ def track(path, out, start=0, seconds=30, model_name="yolo11n.pt", device="auto"
     run.mkdir()
     detector = YOLO(model_name)
     cap = cv2.VideoCapture(meta["path"])
-    first = int(start * meta["fps"])
-    last = min(meta["frames"], int((start+seconds)*meta["fps"]))
+    from bisect import bisect_left
+    from fractions import Fraction
+    import subprocess
+    from .frame_manifest import probe
+    stream=probe(path)
+    decoded=subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_frames','-show_entries',
+        'frame=best_effort_timestamp','-of','json',str(path)],capture_output=True,text=True,check=True)
+    ticks=[int(f['best_effort_timestamp']) for f in json.loads(decoded.stdout)['frames']]
+    base=Fraction(stream['time_base'])
+    times=[float((pts-stream.get('start_pts',0))*base) for pts in ticks]
+    first=bisect_left(times,start)
+    last=bisect_left(times,start+seconds)
     cap.set(cv2.CAP_PROP_POS_FRAMES, first)
-    fields = ["segment_id", "frame", "video_s", "track_id", "confidence", "x1", "y1", "x2", "y2"]
+    fields = ["run_id","segment_id","pts", "frame", "video_s", "track_id", "confidence", "x1", "y1", "x2", "y2"]
     begin = time.perf_counter()
     processed = 0
     run_info = dict(video=meta, first_frame=first, end_frame_exclusive=last,
-                    model=model_name, device=device, imgsz=imgsz,
+                    stream=stream,model=model_name, device=device, imgsz=imgsz,
                     ultralytics=ultralytics.__version__, torch=torch.__version__,
                     note="Person candidates only; identity and court membership unverified")
     status = "failed"
@@ -52,7 +62,7 @@ def track(path, out, start=0, seconds=30, model_name="yolo11n.pt", device="auto"
                 boxes = result.boxes
                 if boxes is not None and boxes.id is not None:
                     for box, ident, conf in zip(boxes.xyxy.cpu().tolist(), boxes.id.cpu().tolist(), boxes.conf.cpu().tolist()):
-                        writer.writerow(dict(segment_id=run.name, frame=idx, video_s=idx/meta["fps"],
+                        writer.writerow(dict(run_id=run.name,segment_id="segment_1",pts=ticks[idx], frame=idx, video_s=times[idx],
                                              track_id=int(ident), confidence=conf, **dict(zip(fields[-4:], box))))
                 if processed == 0:
                     cv2.imwrite(str(run / "preview.jpg"), result.plot())

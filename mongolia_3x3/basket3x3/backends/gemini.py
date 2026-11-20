@@ -139,12 +139,23 @@ def convert_response(response,mode,offset,duration,allow_partial=False):
                     location=f'possessions[{index}].end_s'
                     p['end_s']=time(p.get('end_s'))
                     if p['end_s']<=p['start_s']:raise ValueError('Possession interval must have positive duration')
+                    for move in p.get('dribble_sequence',[]):
+                        if move.get('video_s') is not None:move['video_s']=time(move['video_s'])
                     fields(p,index)
                     shots=[]
                     for n,shot in enumerate(p['shots']):
                         try:
                             location=f'possessions[{index}].shot.video_s'
-                            shot['video_s']=time(shot.get('video_s'))
+                            for key in ('release_interval','outcome_interval'):
+                                bounds=shot.get(key)
+                                if bounds is None:continue
+                                if not isinstance(bounds,list) or len(bounds)!=2:raise ValueError('Invalid '+key)
+                                shot[key]=[time(t) for t in bounds]
+                                if shot[key][0]>shot[key][1]:raise ValueError('Reversed '+key)
+                            if shot.get('video_s') is None and shot.get('release_interval'):
+                                shot['video_s']=round(sum(shot['release_interval'])/2,6)
+                                shot['release_estimated']=True
+                            else:shot['video_s']=time(shot.get('video_s'))
                             fields(shot,index,n)
                         except (ValueError,KeyError,TypeError,AttributeError) as exc:
                             if not allow_partial:raise
@@ -225,8 +236,8 @@ class GeminiBackend:
             'Find ALL visible live selected-team possessions and linked shots in this interval, not just the first. '
             'Set start_obscured/end_obscured if a cut or occlusion prevents observing a boundary; never invent the missing boundary. '
             'Do not count replays. If nothing can be established return empty arrays with an explanation. '
-            'In initial mode, EVERY possession fields array MUST contain primary_action, action_sequence, and dribble_move exactly once. '
-            'EVERY shot fields array MUST contain shot_type and dribble_move exactly once. Never omit these fields; use unknown when uncertain. '
+            'In initial mode, EVERY possession fields array MUST contain primary_action, action_sequence, and dribble_move exactly once, plus ending, points and complete exactly once. '
+            'EVERY shot fields array MUST contain shot_type and dribble_move exactly once, plus result exactly once. Never omit these fields; use unknown when uncertain. '
             'Set uncertainty_reason to an empty string when no uncertainty is identified; do not put confidence statements there. '
             'Use only the field_options values supplied in CONTEXT. '
             'Every field needs a short observation, evidence interval, alternative if plausible, and uncertainty reason. '
@@ -234,7 +245,11 @@ class GeminiBackend:
             'For correction pass 2, give candidate_evidence for both requested labels.\nCONTEXT:\n'+json.dumps(context,ensure_ascii=False,allow_nan=False))
         if len(data)*4//3+len(prompt.encode())>19_000_000:raise GeminiRequestError('Combined inline request is too large; shorten the pilot.')
         part=types.Part(inline_data=types.Blob(data=data,mime_type='video/mp4'),video_metadata=types.VideoMetadata(fps=self.video_fps))
-        config=types.GenerateContentConfig(response_mime_type='application/json',response_json_schema=response_schema(mode,request.get('pass_number')==2,duration=duration),
+        schema=response_schema(mode,request.get('pass_number')==2,duration=duration,categories=request.get('category_definitions'))
+        if request.get('shot_context'):
+            schema['properties']['context_status']={'type':'string','enum':['resolved','keep_looking','broadcast_cut','next_control_visible']}
+            schema['required'].append('context_status')
+        config=types.GenerateContentConfig(response_mime_type='application/json',response_json_schema=schema,
             candidate_count=1,max_output_tokens=self.max_output_tokens,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
         self.last_metadata={}

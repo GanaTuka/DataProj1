@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pandas as pd
 import streamlit as st
+from basket3x3.results_ui import results_panel, category_settings
 from basket3x3.workspace_ui import overview, event_timeline
 from basket3x3.editors_ui import possession_editor, shot_editor
 from basket3x3.config import load_local_environment
@@ -62,7 +63,12 @@ def main(store):
     if game.get("synthetic"):
         st.warning("SYNTHETIC DEMO: invented players and outcomes. No real Mongolia statistics.")
     shots, possessions = store.records(gid, "shot"), store.records(gid, "possession")
-    home, video, review, analysis, export = st.tabs(["Overview", "Video analysis", "Event review", "Game statistics", "Reports & export"])
+    plays, home, video, review, analysis, export, settings = st.tabs(["Plays","Overview", "Video analysis", "Event review", "Game statistics", "Reports & export","Settings"],key="pages_"+gid)
+    with plays:
+        from basket3x3.play_ui import plays_panel
+        plays_panel(store,game)
+    with settings:
+        category_settings(store)
     with home:
         overview(shots, possessions)
     with video:
@@ -87,26 +93,29 @@ def main(store):
                 st.caption("Player playback time is not captured automatically. Enter event timestamps manually. For large files, use VLC alongside this app.")
             else:
                 st.info("No local video available for this match. Demo annotations still work.")
-        kind = st.radio("Event type", ["Possessions", "Shots"], horizontal=True, key=f"review_kind_{gid}")
-        rows = possessions if kind == "Possessions" else shots
-        if rows:
-            event_timeline(game, kind, rows)
-        if kind == "Possessions":
-            possession_editor(store, game, possessions)
-        else:
-            shot_editor(store, game, shots, possessions)
+        results_panel(store,game,possessions,shots)
+        with st.expander('Detailed editor · add, edit or delete events'):
+            kind = st.radio("Event type", ["Possessions", "Shots"], horizontal=True, key=f"review_kind_{gid}")
+            rows = possessions if kind == "Possessions" else shots
+            if rows:
+                event_timeline(game, kind, rows)
+            if kind == "Possessions":
+                possession_editor(store, game, possessions)
+            else:
+                shot_editor(store, game, shots, possessions)
     with analysis:
         st.subheader("Verified shooting")
         st.caption("Compare makes and misses by shooter, court zone or shot mechanics.")
         group = st.selectbox("Group shots by", ["player", "zone", "shot_type", "dribble_move", "pressure", "value"])
-        summary = pd.DataFrame(shot_summary(shots, possessions, group))
+        attempt_kind=st.radio("Attempt kind",["field_goal","free_throw"],horizontal=True)
+        summary = pd.DataFrame(shot_summary(shots, possessions, group,attempt_kind))
         if summary.empty:
             st.info("No verified shots to analyze yet.")
         else:
             st.dataframe(summary, width="stretch")
             st.bar_chart(summary.assign(missed=summary["attempts"]-summary["made"]).set_index("group")[["made", "missed"]])
         st.caption("Attempts exclude unknown results and draft/excluded shots. Excluded possessions suppress linked shots. Wilson intervals are descriptive binomial intervals; shots within games may be dependent.")
-        tactics = pd.DataFrame(tactic_summary(possessions))
+        tactics = pd.DataFrame(tactic_summary(possessions,shots))
         st.subheader("Possession outcomes by primary action")
         if tactics.empty:
             st.info("Verify complete possessions with known points to calculate tactical statistics.")
@@ -117,6 +126,24 @@ def main(store):
     with export:
         st.subheader("Download match reports")
         st.caption("Export event tables for analysis or the full match with annotation history.")
+        with st.expander('Tracking dataset · original frames'):
+            from basket3x3.frame_manifest import manifest,extract_sample
+            from uuid import uuid4
+            if Path(game.get('video_path') or '').is_file():
+                if st.button('Prepare tracking manifest',key='manifest_'+gid):
+                    with st.spinner('Fingerprinting original video…'):
+                        st.session_state['frame_manifest_'+gid]=dict(manifest(store,gid),record_revisions=[(r['id'],r['revision']) for r in possessions+shots])
+                data=st.session_state.get('frame_manifest_'+gid)
+                revisions=[(r['id'],r['revision']) for r in possessions+shots]
+                if data and data.get('record_revisions')!=revisions:data=None
+                if data:
+                    st.download_button('Download tracking manifest',json.dumps(data,indent=2),file_name='tracking_manifest.json')
+                    candidates={s['attempt_id']:s for s in data['attempts'] if s['status']!='excluded'}
+                    if candidates:
+                        aid=st.selectbox('Frame sample attempt',list(candidates),format_func=lambda k:f"{candidates[k]['play_id']} · {candidates[k]['release_s']:g} s")
+                        if st.button('Extract four original frames'):
+                            dest=extract_sample(data,aid,Path('outputs/frame_samples')/uuid4().hex)
+                            st.success(f'Saved original frames, PTS and separate box file in {dest}')
         issues=validate_bundle(game,possessions,shots)
         errors=[i for i in issues if i['level']=='error']
         if issues:st.dataframe(pd.DataFrame(issues),hide_index=True,width='stretch')
@@ -127,7 +154,7 @@ def main(store):
         bundle['field_reviews']=store.field_reviews(gid)
         bundle['suggestions']=store.suggestions(gid)
         st.download_button("Download match JSON",json.dumps(bundle,indent=2,ensure_ascii=False),file_name="match.json",mime="application/json",disabled=bool(errors))
-        for label,rows,kind in (("shots",shots,'shot'),("possessions",possessions,'possession')):
+        for label,rows,kind in (("shots",bundle["shots"],'shot'),("possessions",bundle["possessions"],'possession')):
             st.download_button(f"Download {label} CSV",csv_text(rows,kind),file_name=f"{label}.csv",mime="text/csv",disabled=bool(errors))
         st.download_button('Download field reviews and suggestions',json.dumps({k:v for k,v in bundle.items() if k not in ('game','shots','possessions')},indent=2,ensure_ascii=False),file_name='review_metadata.json',mime='application/json')
         st.info('Downloads preserve IDs and blank points. Suggestions and evidence are separate from CSV labels and are included in JSON. Original files are never overwritten by downloads.')

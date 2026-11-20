@@ -106,7 +106,7 @@ def attempt_clip(store,job,task,backend):
         # Persist transient failures as gaps; later clips are independent requests, not retries.
 
 
-def run_match(store,plan,backend,first_clips=None,on_progress=None,retry_index=None,test_index=None):
+def run_match(store,plan,backend,first_clips=None,on_progress=None,retry_index=None,test_index=None,extension_index=None):
     """Continue past transient failures; failed clips require an explicit retry action."""
     if first_clips is not None and (type(first_clips) is not int or first_clips<1):raise ValueError('Invalid test clip count')
     if (backend.model,backend.video_fps,backend.request_timeout_ms)!=(plan['model'],plan['fps'],plan['timeout_s']*1000):
@@ -131,6 +131,9 @@ def run_match(store,plan,backend,first_clips=None,on_progress=None,retry_index=N
         if retry_index is not None or first_clips is not None or not existing or type(test_index) is not int or not 0<=test_index<len(existing['clips']):raise ValueError('Invalid one-clip test selection')
         selected=existing['clips'][test_index]
         if selected['status'] not in ('pending','failed') or selected.get('retry_clips'):raise ValueError('Select an unfinished unsplit clip; use Resume retry for existing shorter clips')
+    if extension_index is not None:
+        if not existing or not 0<=extension_index<len(existing['extras']) or existing['extras'][extension_index]['status']!='failed':
+            raise ValueError('Select a failed boundary request')
     saved=backup(store)
     with store.db:
         store.db.execute('BEGIN IMMEDIATE')
@@ -148,7 +151,9 @@ def run_match(store,plan,backend,first_clips=None,on_progress=None,retry_index=N
         store.db.execute('UPDATE match_analysis_jobs SET payload=? WHERE id=?',(json.dumps(job),job['id']))
         store.db.execute('UPDATE games SET payload=? WHERE id=?',(json.dumps(updated),game['id']))
     try:
-        if retry_index is not None:
+        if extension_index is not None:
+            targets=[job['extras'][extension_index]]
+        elif retry_index is not None:
             parent=job['clips'][retry_index]
             bounds=retry_preview(store,job,retry_index)
             if not parent.get('retry_clips') and bounds!=[parent['interval']]:
@@ -168,7 +173,7 @@ def run_match(store,plan,backend,first_clips=None,on_progress=None,retry_index=N
                 if parent['status']=='completed':parent.pop('error',None)
                 checkpoint(store,job)
             if on_progress:on_progress(job)
-        if first_clips is None and retry_index is None and test_index is None:
+        if first_clips is None and retry_index is None and test_index is None and extension_index is None:
             # Only after the neighboring initial clips have had a chance to recover bounds.
             checked={t.get('record_id') for t in job['extras']}
             for task in job['extras']:
@@ -220,7 +225,9 @@ def _run_clip(store,job,task,backend):
             clip['boundary_target']=next((r for r in store.records(job['game_id'],'possession') if r['id']==task['record_id']),None)
         if status=='failed':reset_failed_pilot(store,key)  # This invocation is an explicit manual resume.
         task['attempts']+=1;task['status']='running';task['requested_model']=backend.model
-        if task['kind']=='boundary':job['extra_attempts']+=1
+        if task['kind']=='boundary':
+            job['extra_attempts']+=1
+        task.update(category_version=clip['categories']['version'],effective_video_fps=plan['fps'],request_timeout_ms=plan['timeout_s']*1000)
         checkpoint(store,job)
         audit=run_pilot(store,clip,backend)
         task.update(status='completed',audit_run_id=audit['run_id'],drafts=audit.get('drafts',{}),backend_version=audit['backend_version'])
