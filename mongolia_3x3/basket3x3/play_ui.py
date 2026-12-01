@@ -21,15 +21,21 @@ def plays_panel(store,game):
     from .film_review_ui import film_review_panel
     film, film_attempts = film_review_panel(store,game,plays,shots)
     if not plays:
-        st.info('Analyze this match in Video analysis, or add a possession in Event review.');return
+        st.info('Open Analyze to inspect the footage, or use More review tools to add a possession.');return
     linked=defaultdict(list)
     for s in sorted(shots,key=lambda s:s['video_s']):linked[s['possession_id']].append(s)
+    from .review import validate_bundle
+    problems=defaultdict(list)
+    shot_parent={s['id']:s['possession_id'] for s in shots}
+    for finding in validate_bundle(game,plays,shots):
+        pid=shot_parent.get(finding['id']) if finding['kind']=='shot' else finding['id']
+        problems[pid].append(finding)
     pending=observations(store,gid)
     byid={p['id']:p for p in plays}
     left,right=st.columns([3,2])
     with left:
         order=st.selectbox('Sort plays',['Video time','Play points · highest first','Play points · lowest first'],key='order_'+gid)
-        filter_by=st.selectbox('Show plays',['Mongolia possessions' if 'Mongolia' in game['team'] else 'Team possessions','Free throws','Scoring conflicts','Missing shot outcomes','Replays','Excluded plays'],key='filter_'+gid)
+        filter_by=st.selectbox('Show plays',['Mongolia possessions' if 'Mongolia' in game['team'] else 'Team possessions','Needs attention','Free throws','Scoring conflicts','Missing shot outcomes','Replays','Excluded plays'],key='filter_'+gid)
         rows=[]
         for p in plays:
             if (p['status']=='excluded')!=(filter_by=='Excluded plays'):continue
@@ -45,6 +51,9 @@ def plays_panel(store,game):
             if missing and not p['scoring_conflict']:
                 reasons=[pending.get(('shot',s['id']),{}).get('result',{}).get('uncertainty_reason','') for s in ss if s['result']=='unknown']
                 issue=next((reason for reason in reasons if reason),issue)
+            findings=problems[rid]
+            critical=next((f for f in findings if f['level']=='error' or f['field'] in ('team','duplicate_event')),None)
+            if critical:issue=critical['message']
             candidate=suggestion.get('candidate_label',suggestion.get('value'))
             hint=(f"Gemini: {candidate} · {suggestion.get('uncertainty_reason') or suggestion.get('observable_evidence','')}" if candidate and candidate!=p['primary_action'] else '')
             excluded = [s for s in linked[rid] if s.get('exclusion_reason') and s.get('status')=='excluded']
@@ -52,10 +61,12 @@ def plays_panel(store,game):
                 issue = excluded[0]['exclusion_reason']
             if filter_by=='Replays':
                 issue = 'Replay · excluded from live statistics'
+            if filter_by=='Needs attention' and not (issue or hint or findings):continue
+            if not issue and findings:issue=findings[0]['message']
             rows.append({'id':rid,'Play ID':p['play_id'],'Video time':f"{p['start_s']:.2f}–{p['end_s']:.2f}",
                 'Attack':p['primary_action'],'Shooter and shot':describe(ss[0]) if len(ss)==1 else f'{len(ss)} attempts',
                 'Result':ss[0]['result'] if len(ss)==1 else None,'Shot points':ss[0]['awarded_points'] if len(ss)==1 else None,
-                'Play points':p['play_points'],'Suggestion or issue':issue or hint,'priority':3 if p['scoring_conflict'] else 2 if missing else int(bool(issue or hint))})
+                'Play points':p['play_points'],'Suggestion or issue':issue or hint,'priority':4 if critical else 3 if p['scoring_conflict'] else 2 if missing else int(bool(issue or hint))})
         rows.sort(key=lambda r:(r['Play points'] is None if order!='Video time' else False,
             ((r['Play points'] or 0)*(-1 if 'highest' in order else 1)) if order!='Video time' else 0,byid[r['id']]['start_s'],r['id']))
         if not rows:st.info('No plays match this filter.');return
@@ -86,6 +97,21 @@ def plays_panel(store,game):
                 if item.get('exclusion_reason'):st.caption(item['exclusion_reason'])
         if p.get('live_status')=='replay':
             st.info('Broadcast replay · excluded from live play statistics.')
+        if problems[selected]:
+            with st.expander('Basketball checks for this play'):
+                st.dataframe(problems[selected],hide_index=True)
+        import json
+        folder=Path('outputs/tracking')/hashlib.sha256(gid.encode()).hexdigest()[:20]
+        for path in sorted(folder.glob('*.json')):
+            report=json.loads(path.read_text())
+            if selected in report.get('possession_ids',[]) and report.get('status')=='complete':
+                preview=folder/report['run']/'tracking.mp4'
+                if preview.is_file() and st.toggle(f"Watch tracked interval · {report['start_s']:g}–{report['end_s']:g} s",key='tracked_'+gid+path.stem):
+                    st.video(str(preview))
+        tracks=p.get('attack_tracks') or p.get('attack_track_drafts')
+        if tracks:
+            with st.expander('Linked player tracks'):
+                st.json(tracks)
         prefix=gid+selected
         extra=st.toggle('More footage',key='wide_'+prefix)
         margin=10 if extra else 3
@@ -103,6 +129,13 @@ def plays_panel(store,game):
             options={s['id']:s for s in ss}
             aid=st.selectbox('Attempt',list(options),format_func=lambda k:f"{options[k]['video_s']:.2f} s · {describe(options[k])}",key='attempt_'+prefix)
             attempt=options[aid]
+            from .reconciliation import attempt_evidence
+            evidence=attempt_evidence(attempt,store.suggestions(gid))
+            if evidence:
+                with st.expander('Compare observations for this attempt'):
+                    for field in evidence:
+                        st.write(field['field']+' · '+('conflicting observations' if field['disagreement'] else 'saved evidence'))
+                        st.dataframe(field['observations'],hide_index=True)
             observation = film_attempts.get(aid)
             if observation and observation['comment'] != film.get(selected, {}).get('comment'):
                 st.info(observation['finding']+' · '+observation['comment'])

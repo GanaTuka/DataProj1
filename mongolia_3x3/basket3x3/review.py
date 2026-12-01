@@ -105,7 +105,15 @@ def validate_bundle(game, possessions, shots):
                 add('error',kind,rid,'replay_of','Replay link must reference a different existing event of the same kind')
             try:validate_record(kind,r,game)
             except (ValueError, TypeError) as e:add('error',kind,rid,'record',str(e))
+            if kind=='possession' and r.get('team') not in (None,'','unknown',game.get('team')) and r.get('status')!='excluded':
+                add('warning',kind,rid,'team','Possible opponent possession')
             if kind=='shot':
+                from .plays import awarded,eligible
+                if eligible(r):
+                    if r.get('attempt_kind')=='free_throw' and r.get('value') not in (1,None):
+                        add('warning',kind,rid,'value','Free throw conflicts with recorded attempt value')
+                    if 'awarded_points' in r and r['awarded_points']!=awarded(r):
+                        add('warning',kind,rid,'awarded_points','Recorded attempt points disagree with result or release location')
                 p=parents.get(r.get('possession_id'))
                 if not p:add('error',kind,rid,'possession_id','Missing possession link')
                 elif all(isinstance(v,(int,float)) for v in [p.get('start_s'),p.get('end_s'),r.get('video_s')]):

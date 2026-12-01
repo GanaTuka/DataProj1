@@ -88,21 +88,23 @@ def review_attack(store, game, play, run, tracks):
         st.caption("Film-reviewed player suggestions · pending confirmation")
     ids = sorted(int(i) for i in tracks.track_id.unique())
     key = game["id"]+play["id"]+run+str(play["revision"])
-    blue_mode=st.toggle("Suggest blue jerseys on the gray court",value=game["id"]=="MGL_VS_POL_WOMEN_2025_SEMIFINAL",key="blue"+key)
+    colors=game.get('kit_colors',{})
+    use_kits=st.toggle("Suggest on-court players by jersey",value=bool(colors.get('team')),key="kits"+key,
+                       disabled=not any(colors.values()),help="Set this match’s kit colors in Matches.")
     defaults=[i for i in ids if str(i) in saved]
-    if blue_mode:
-        from .jerseys import candidates
+    if use_kits:
+        from .jerseys import team_votes
         try:
-            suggestions=st.cache_data(show_spinner="Checking jersey colors and court surface…")(candidates)(
-                game["video_path"],tracks)
+            votes=st.cache_data(show_spinner="Checking jersey colors and court surface…")(team_votes)(
+                game["video_path"],tracks,colors)
+            for side,ids_found in votes.items():
+                st.caption(f"{game[side]} · "+(", ".join(map(str,ids_found)) or "No clear kit matches"))
+            if run not in links and run not in drafts:
+                defaults=votes.get('team',[])
         except ValueError as exc:
             st.warning(str(exc))
-            suggestions=[]
-        st.caption("Blue kit candidates · "+(", ".join(map(str,suggestions)) or "None found"))
-        if run not in links and run not in drafts:
-            defaults=suggestions
     chosen = st.multiselect("Attacking team track IDs", ids,
-        default=defaults, key="attacking_"+key+str(blue_mode))
+        default=defaults, key="attacking_"+key+str(use_kits)+str(colors))
     assignments = {}
     for i in chosen:
         previous = saved.get(str(i), {})

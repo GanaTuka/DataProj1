@@ -12,11 +12,7 @@ from .inference import validate_response
 from .initial import parse_initial, save_proposals_locked
 from .review import backup, validate_bundle
 from .schema import number, ACTIONS, SHOT_TYPES, DRIBBLE_MOVES, ENDINGS, RESULTS, ZONES, PRESSURES
-from .video import review_clip, inspect_video
-
-
-def file_hash(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from .video import file_hash, review_clip, inspect_video
 
 
 def _snapshot(store,gid,start,end):

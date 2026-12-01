@@ -28,6 +28,13 @@ def main():
     p.add_argument('--context',type=float,default=3);p.add_argument('--coarse-fps',type=float,default=1)
     p.add_argument('--dense-fps',type=float,default=12);p.add_argument('--max-frames',type=int,default=192)
     p = sub.add_parser('evaluate');p.add_argument('--split',choices=['tuning','held_out'],default='held_out')
+    p = sub.add_parser("calibrate-frame")
+    p.add_argument("landmarks", help="Single-frame pixel and court landmarks JSON")
+    p = sub.add_parser("evaluate-passages")
+    p.add_argument("json_file", help="Independently labelled passages and frozen predictions")
+    p = sub.add_parser("scan-scenes")
+    p.add_argument("game_id")
+    p.add_argument("--limit", type=int, help="Maximum new 60-second windows for this invocation")
     p = sub.add_parser("track")
     p.add_argument("video"); p.add_argument("--out", default="outputs/tracking")
     p.add_argument("--start", type=float, default=0); p.add_argument("--seconds", type=float, default=30)
@@ -36,7 +43,13 @@ def main():
     args = parser.parse_args()
     store = None
     try:
-        if args.cmd == "inspect":
+        if args.cmd == "calibrate-frame":
+            from .calibration import fit_frame
+            result=fit_frame(json.loads(Path(args.landmarks).read_text()))
+        elif args.cmd == "evaluate-passages":
+            from .evaluation import detection_metrics
+            result=detection_metrics(json.loads(Path(args.json_file).read_text()))
+        elif args.cmd == "inspect":
             from .video import inspect_video
             result = inspect_video(args.video)
         elif args.cmd == "track":
@@ -44,7 +57,10 @@ def main():
             result = track(args.video, args.out, args.start, args.seconds, args.model, args.device, args.imgsz)
         else:
             store = Store(args.db)
-            if args.cmd == 'prepare-media':
+            if args.cmd == 'scan-scenes':
+                from .scenes import scan_match
+                result = scan_match(store, args.game_id, limit=args.limit)
+            elif args.cmd == 'prepare-media':
                 from .inference import Sampling,frame_packet
                 from .video import review_clip
                 game=store.game(args.game_id)
@@ -81,7 +97,7 @@ def main():
                 shots, poss = bundle["shots"], bundle["possessions"]
                 if args.cmd == "report":
                     result = dict(game=bundle["game"], quality=quality(shots, poss),
-                                  shooting=shot_summary(shots, poss), tactics=tactic_summary(poss))
+                                  shooting=shot_summary(shots, poss,team=bundle["game"]["team"]), tactics=tactic_summary(poss,shots,bundle["game"]["team"]))
                 else:
                     from .review import validate_bundle
                     issues=validate_bundle(bundle['game'],poss,shots)

@@ -18,10 +18,10 @@ def wilson(made, attempts):
     return max(0, center-radius), min(1, center+radius)
 
 
-def shot_summary(shots, possessions, group_by="player", attempt_kind="field_goal"):
+def shot_summary(shots, possessions, group_by="player", attempt_kind="field_goal", team=None):
     if group_by not in ("player", "zone", "shot_type", "dribble_move", "pressure", "value"):
         raise ValueError("Unsupported grouping")
-    parents = {p["id"] for p in possessions if p["status"] != "excluded" and p.get("live_status") != "replay" and not p.get("replay_of")}
+    parents = {p["id"] for p in possessions if eligible(p) and (team is None or p.get("team") in (team,None,"","unknown"))}
     groups = defaultdict(list)
     for shot in shots:
         if eligible(shot) and shot.get("attempt_kind","field_goal")==attempt_kind and shot["status"] == "verified" and shot["possession_id"] in parents and shot.get("live_status") != "replay" and not shot.get("replay_of"):
@@ -45,11 +45,14 @@ def shot_summary(shots, possessions, group_by="player", attempt_kind="field_goal
     return output
 
 
-def tactic_summary(possessions,shots=()):
+def tactic_summary(possessions,shots=(),team=None):
     from .plays import scoring
     groups = defaultdict(list)
     for p in possessions:
-        p=dict(p,points=scoring(p,shots)["play_points"])
+        if not eligible(p) or (team and p.get("team") not in (team,None,"","unknown")): continue
+        linked=[s for s in shots if s.get('possession_id')==p['id'] and eligible(s)]
+        if p.get('points') is None and any(s.get('status')!='verified' for s in linked): continue
+        p=dict(p,points=scoring(p,linked)["play_points"])
         if p["status"] == "verified" and p["complete"] is True and p["points"] is not None and p.get("live_status") != "replay" and not p.get("replay_of"):
             groups[primary_action(p)].append(p)
     return [dict(action=k, possessions=len(v), points=sum(p["points"] for p in v),
@@ -64,3 +67,18 @@ def quality(shots, possessions):
                 shots_excluded=sum(s["status"] == "excluded" or s["possession_id"] in excluded_parents for s in shots),
                 possessions_total=len(possessions),
                 possessions_used=sum(p["status"] == "verified" and p.get("complete") is True and p["points"] is not None for p in possessions))
+
+
+def populations(shots, possessions, team):
+    parents={p['id']:p for p in possessions}
+    counts=defaultdict(int)
+    for s in shots:
+        p=parents.get(s['possession_id'])
+        if p is None: reason='Missing possession link'
+        elif not eligible(s) or not eligible(p): reason='Excluded, replay, duplicate or waved off'
+        elif p.get('team') not in (team,None,'','unknown'): reason='Opponent possession'
+        elif s.get('status')!='verified': reason='Provisional attempt'
+        elif s.get('result') not in ('made','missed'): reason='Verified attempt with unresolved outcome'
+        else: reason='Verified attempt with known outcome'
+        counts[reason]+=1
+    return dict(counts)

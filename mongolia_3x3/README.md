@@ -1,9 +1,17 @@
-# Mongolian 3x3 · Video Analysis Starter
+# Mongolia 3×3 · Match Video Analytics
 
 A runnable local code base for manually verified shooting and offensive-possession
-analysis, with optional YOLO person tracking. Version 0.1 — research foundation.
+analysis, with optional YOLO person tracking.
 Designed to start conservatively on an i7-13620H, RTX 3050 Laptop 6 GB and 16 GB RAM.
 No real matches, athletes, pretrained weights or national-team statistics are bundled.
+
+## V2 match workflow
+
+Choose a match in the sidebar. **Analyze** scans original footage locally, proposes camera intervals, reads a configured scoreboard passage and runs optional player tracking. **Review** connects the video, possessions, attempts and competing observations. **Analytics** reports qualified statistics and scoring evidence. **Dataset** exports stable event IDs and supports blind annotation of continuous passages.
+
+Install FFmpeg for video stages. On Ubuntu, optional local scoreboard reading uses `sudo apt install tesseract-ocr tesseract-ocr-eng`. Install tracking with `python -m pip install -e '.[app,tracking]'` and use existing local weights. GPU is optional. Gemini setup is separate.
+
+See the [architecture audit](docs/ARCHITECTURE_V2.md), [processing guide](docs/PROCESSING_PIPELINE.md), [data model](docs/DATA_MODEL.md), [evaluation protocol](docs/EVALUATION_PROTOCOL.md) and [research milestones](docs/DEVELOPMENT_ROADMAP.md).
 
 ## What works
 
@@ -20,7 +28,7 @@ No real matches, athletes, pretrained weights or national-team statistics are bu
 
 ## Gemini match annotation
 
-With the Gemini backend configured, select a match in **Review & annotate**, choose FPS and timeout, and click **Test first 3 clips** or **Analyze match**. The dashboard reads the video duration and previews the request count for 20-second clips with 5-second overlap. It saves editable AI drafts and progress after each clip; **Resume analysis** continues after a failure without repeating completed clips. Extra boundary checks are capped at 2 by default. Requests remain manual and may incur API charges.
+With the Gemini backend configured, open **Analyze → Optional Gemini analysis**, choose FPS and timeout, and click **Test first 3 clips** or **Analyze match**. The dashboard reads the video duration and previews the request count for 20-second clips with 5-second overlap. It saves editable AI drafts and progress after each clip; **Resume analysis** continues after a failure without repeating completed clips. Extra boundary checks are capped at 2 by default. Requests remain manual and may incur API charges.
 
 Correct labels, timestamps and shot links in the existing editors. Existing human edits are preserved. Manual clip controls are under **Advanced**; **Save as drafts** imports pending results without another API call. See [the workflow guide](docs/ACCURACY_WORKFLOW.md) for setup, boundary matching, limitations and audit details.
 

@@ -3,6 +3,20 @@ import math
 from pathlib import Path
 
 
+def file_hash(path):
+    import hashlib
+    path=Path(path)
+    before=path.stat()
+    digest=hashlib.sha256()
+    with path.open('rb') as source:
+        for chunk in iter(lambda:source.read(1024*1024),b''):
+            digest.update(chunk)
+    after=path.stat()
+    if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+        raise ValueError('Video changed during fingerprinting')
+    return digest.hexdigest()
+
+
 def inspect_video(path):
     import cv2
     path = Path(path).expanduser().resolve()

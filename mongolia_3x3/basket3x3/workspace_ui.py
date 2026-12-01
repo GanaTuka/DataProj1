@@ -53,9 +53,9 @@ def event_timeline(game, kind, rows):
                  hide_index=True, width="stretch", height=min(240, 40 + 36 * len(records)))
 
 
-def overview(shots, possessions):
+def overview(shots, possessions, team=None):
     st.subheader("Match overview")
-    data = shot_summary(shots, possessions)
+    data = shot_summary(shots, possessions, team=team)
     attempts = sum(group["attempts"] for group in data)
     made = sum(group["made"] for group in data)
     cards = st.columns(3)
@@ -64,8 +64,8 @@ def overview(shots, possessions):
     cards[2].metric("Verified shooting", f"{100*made/attempts:.1f}%" if attempts else "—")
     st.caption(f"{made} made from {attempts} eligible verified attempts with known outcomes.")
     if not possessions and not shots:
-        st.info("Open Video analysis to process this match, or add its first possession in Event review.")
+        st.info("Open Analyze to inspect the video or Review to add its first possession.")
         return
     st.markdown("#### Review status")
     st.dataframe(pd.DataFrame([{"Event": label, **{status.title(): sum(r["status"] == status for r in rows) for status in ("draft","verified","excluded")}} for label,rows in (("Possessions",possessions),("Shots",shots))]), hide_index=True, width="stretch")
-    st.caption("Open Event review to check a draft against the video and update its status.")
+    st.caption("Open Review to check a draft against the video and update its status.")

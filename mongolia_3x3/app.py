@@ -26,7 +26,7 @@ def register(store):
         with st.form("new_game"):
             gid = st.text_input("Unique game ID", placeholder="MGL_W_2025_JPN_01")
             title = st.text_input("Match title")
-            team = st.text_input("Selected team", "Mongolia Women")
+            team = st.text_input("Selected team", "Mongolia")
             opponent = st.text_input("Opponent")
             roster = st.text_area("Roster: one player label per line", placeholder="Jersey number — player name")
             roster_pending = st.checkbox("Roster not yet confirmed (keep identities unknown)")
@@ -36,6 +36,11 @@ def register(store):
         if submitted:
             try:
                 meta = inspect_video(path)
+                from basket3x3.video import file_hash
+                from basket3x3.frame_manifest import probe
+                meta.update(stream=probe(path),sha256=file_hash(path))
+                if meta["stream"].get("duration"):
+                    meta["duration_s"]=float(meta["stream"]["duration"])
                 store.add_game(dict(id=gid.strip(), title=title.strip(), team=team.strip(), opponent=opponent.strip(),
                                     roster=[v.strip() for v in roster.splitlines() if v.strip()], video_path=meta["path"],
                                     source_url=source.strip(), roster_pending=roster_pending, duration_s=meta["duration_s"], video_metadata=meta, synthetic=False))
@@ -61,27 +66,46 @@ def main(store):
     st.title(game["title"])
     st.caption(f"{game['team']} · {game['duration_s']/60:.1f} min of source video")
     shots, possessions = store.records(gid, "shot"), store.records(gid, "possession")
-    plays, home, video, review, analysis, tracking, export, settings = st.tabs(["Plays","Overview", "Video analysis", "Event review", "Game statistics", "Tracking", "Reports & export","Settings"],key="pages_"+gid)
-    with tracking:
-        from basket3x3.tracking_ui import tracking_panel
-        tracking_panel(game,store)
-    with plays:
+    page = st.sidebar.radio("Workspace", ["Matches", "Analyze", "Review", "Analytics", "Dataset"], key="workspace")
+    if page == "Matches":
+        st.write(f"{game['team']} vs {game['opponent']}")
+        overview(shots, possessions,game["team"])
+        st.write("Roster", game.get("roster") or "Awaiting player identification")
+        with st.expander("Original video and registration"):
+            st.json(game)
+        with st.expander("Match kit colors"):
+            from basket3x3.jerseys import COLORS
+            choices=[None,*COLORS]
+            with st.form("kit_"+gid):
+                kits={side:st.selectbox(game[side]+" jersey",choices,
+                      index=choices.index(game.get("kit_colors",{}).get(side)),
+                      format_func=lambda v:v or 'Unknown',key="kit_"+gid+side) for side in ('team','opponent')}
+                if st.form_submit_button("Save match colors"):
+                    store.set_kit_colors(gid,kits)
+                    st.success("Match colors saved")
+        with st.expander("Label settings"):
+            category_settings(store)
+        return
+    if page == "Analyze":
+        from basket3x3.local_ui import local_panel, scoreboard_panel, offline_panel
+        local_panel(store, game)
+        scoreboard_panel(store, game)
+        offline_panel(store, game)
+        with st.expander("Optional Gemini analysis"):
+            pilot_panel(store,game,f'review_{gid}_')
+        with st.expander("Track and identify players"):
+            from basket3x3.tracking_ui import tracking_panel
+            tracking_panel(game,store)
+        return
+    if page == "Review":
         from basket3x3.play_ui import plays_panel
         plays_panel(store,game)
-    with settings:
-        category_settings(store)
-    with home:
-        overview(shots, possessions)
-    with video:
-        pilot_panel(store,game,f'review_{gid}_')
-    with review:
+        advanced = st.toggle("More review tools", key="more_review_"+gid)
+        if not advanced:
+            return
         from basket3x3.tracking_ui import event_handoff
         event_handoff(store,game)
-        st.subheader("Review match events")
-        st.caption("Choose an event by video time, play its clip and save corrections in the editor.")
         initial_panel(store,game,f'review_{gid}_')
-        game=store.game(gid)
-        shots,possessions=store.records(gid,'shot'),store.records(gid,'possession')
         with st.expander("Browse full match video"):
             path = Path(game.get("video_path") or "__no_video__")
             if path.is_file():
@@ -106,19 +130,32 @@ def main(store):
                 possession_editor(store, game, possessions)
             else:
                 shot_editor(store, game, shots, possessions)
-    with analysis:
+    if page == "Analytics":
+        from basket3x3.analytics import populations
+        st.subheader('Evidence used in match statistics')
+        counts=populations(shots,possessions,game['team'])
+        st.dataframe([{'Attempt population':k,'Count':v} for k,v in counts.items()],hide_index=True)
+        from basket3x3.film_evidence import saved_review
+        from basket3x3.reconciliation import reconcile_scores
+        film=saved_review(store,gid,possessions,shots)
+        if film:
+            links=reconcile_scores(film[1],possessions,shots,game['team'])
+            st.write(f"Saved scoring timeline · {len(links)} observations · {sum(e['points'] for e in links)} points")
+            with st.expander('Compare scoring evidence with linked attempts'):
+                st.dataframe(links,hide_index=True)
+
         st.subheader("Verified shooting")
         st.caption("Compare makes and misses by shooter, court zone or shot mechanics.")
         group = st.selectbox("Group shots by", ["player", "zone", "shot_type", "dribble_move", "pressure", "value"])
         attempt_kind=st.radio("Attempt kind",["field_goal","free_throw"],horizontal=True)
-        summary = pd.DataFrame(shot_summary(shots, possessions, group,attempt_kind))
+        summary = pd.DataFrame(shot_summary(shots, possessions, group,attempt_kind,game["team"]))
         if summary.empty:
             st.info("No verified shots to analyze yet.")
         else:
             st.dataframe(summary, width="stretch")
             st.bar_chart(summary.assign(missed=summary["attempts"]-summary["made"]).set_index("group")[["made", "missed"]])
         st.caption("Attempts exclude unknown results and draft/excluded shots. Excluded possessions suppress linked shots. Wilson intervals are descriptive binomial intervals; shots within games may be dependent.")
-        tactics = pd.DataFrame(tactic_summary(possessions,shots))
+        tactics = pd.DataFrame(tactic_summary(possessions,shots,game["team"]))
         st.subheader("Possession outcomes by primary action")
         if tactics.empty:
             st.info("Verify complete possessions with known points to calculate tactical statistics.")
@@ -126,7 +163,11 @@ def main(store):
             st.dataframe(tactics, width="stretch")
             st.bar_chart(tactics.set_index("action")[["points_per_possession"]])
         st.caption("Only complete verified possessions. Points include entered free throws. These are associations, not causal rankings or automatic coaching prescriptions.")
-    with export:
+    if page == "Dataset":
+        from basket3x3.local_ui import passage_panel
+        passage_panel(store,game)
+        from basket3x3.accuracy_ui import reference_panel
+        reference_panel(store,game,"dataset_"+gid)
         st.subheader("Download match reports")
         st.caption("Export event tables for analysis or the full match with annotation history.")
         with st.expander('Tracking dataset · original frames'):

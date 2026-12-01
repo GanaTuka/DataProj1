@@ -202,6 +202,7 @@ class MatchTests(unittest.TestCase):
         env=dict(BASKET3X3_DB=str(self.root/'db.sqlite'),GEMINI_API_KEY='fake-test-key',GEMINI_MODEL='gemini-test',GEMINI_VIDEO_FPS='4')
         with patch.dict(os.environ,env),patch('basket3x3.match_analysis.inspect_video',return_value={'duration_s':125}),patch('basket3x3.match_ui.create_backend',return_value=self.backend):
             app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py')).run(timeout=30)
+            app.radio(key='workspace').set_value('Analyze').run(timeout=30)
             self.assertFalse(app.exception)
             previews=[json.loads(j.value) for j in app.json if 'request_count' in j.value]
             self.assertEqual(previews[0]['original_video_intervals_s'],[[90,98],[96,104],[102,110]])
@@ -238,6 +239,7 @@ class MatchTests(unittest.TestCase):
         env=dict(BASKET3X3_DB=str(self.root/'db.sqlite'),GEMINI_API_KEY='fake-test-key',GEMINI_MODEL='gemini-test',GEMINI_VIDEO_FPS='4')
         with patch.dict(os.environ,env),patch('basket3x3.match_analysis.inspect_video',return_value={'duration_s':65}),patch('basket3x3.match_ui.create_backend',return_value=self.backend):
             app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py')).run(timeout=30)
+            app.radio(key='workspace').set_value('Analyze').run(timeout=30)
             self.assertFalse(app.exception)
             next(w for w in app.selectbox if w.label=='HTTP timeout (seconds)').select(300).run()
             self.backend.propose.assert_not_called()
@@ -258,6 +260,7 @@ class MatchTests(unittest.TestCase):
         env=dict(BASKET3X3_DB=str(self.root/'db.sqlite'),GEMINI_API_KEY='fake-test-key',GEMINI_MODEL='gemini-test',GEMINI_VIDEO_FPS='8')
         with patch.dict(os.environ,env):
             app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py')).run(timeout=30)
+            app.radio(key='workspace').set_value('Analyze').run(timeout=30)
             self.assertFalse(app.exception)
             fps=next(w for w in app.number_input if w.label=='Video sampling (fps)')
             timeout=next(w for w in app.selectbox if w.label=='HTTP timeout (seconds)')
@@ -330,6 +333,7 @@ class MatchTests(unittest.TestCase):
         env=dict(BASKET3X3_DB=str(self.root/'db.sqlite'),GEMINI_API_KEY='fake-test-key',GEMINI_MODEL='gemini-test',GEMINI_VIDEO_FPS='4')
         with patch.dict(os.environ,env),patch('basket3x3.match_ui.create_backend',return_value=self.backend) as factory:
             app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py')).run(timeout=30)
+            app.radio(key='workspace').set_value('Analyze').run(timeout=30)
             next(w for w in app.selectbox if w.label=='Model for unfinished clips').select('gemini-3.1-flash-lite').run()
             self.assertFalse(app.exception);factory.assert_not_called()
             self.backend.model='gemini-3.1-flash-lite'

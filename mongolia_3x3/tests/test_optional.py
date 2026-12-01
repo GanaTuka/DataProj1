@@ -49,6 +49,8 @@ class IntegrationTests(unittest.TestCase):
             with patch.dict(os.environ, {"BASKET3X3_DB": path}):
                 app = AppTest.from_file(str(Path(__file__).resolve().parents[1]/"app.py"), default_timeout=30).run()
                 self.assertFalse(app.exception)
+                app.radio(key="workspace").set_value("Review").run()
+                app.toggle(key="more_review_DEMO_SYNTHETIC").set_value(True).run()
                 app.selectbox(key="p_select").select("p001").run()
                 app.text_area(key="p_DEMO_SYNTHETIC_p001_notes").set_value("reviewed in UI")
                 next(b for b in app.button if b.label == "Save possession").click().run()

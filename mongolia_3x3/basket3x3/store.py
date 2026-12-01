@@ -10,11 +10,17 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'records' in tables and ('match_analysis_jobs' not in tables or 'label_categories' not in tables):
+        if 'records' in tables and ('match_analysis_jobs' not in tables or 'label_categories' not in tables or 'scene_windows_v1' not in tables):
             from .review import backup
-            backup(self)
+            dest = backup(self)
+            with sqlite3.connect(dest / 'project.sqlite') as copy:
+                if copy.execute('PRAGMA integrity_check').fetchone() != ('ok',):
+                    raise ValueError('Backup failed integrity check')
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
+        CREATE TABLE IF NOT EXISTS scene_windows_v1(
+          job TEXT, idx INTEGER, game_id TEXT REFERENCES games(id), config TEXT, start_s REAL,
+          end_s REAL, status TEXT, payload TEXT, elapsed_s REAL, planned INTEGER, PRIMARY KEY(job,idx));
         CREATE TABLE IF NOT EXISTS label_categories(field TEXT,label TEXT,description TEXT,enabled INTEGER,PRIMARY KEY(field,label));
         CREATE TABLE IF NOT EXISTS review_sources(
           seq INTEGER PRIMARY KEY, game_id TEXT, kind TEXT, path TEXT, sha256 TEXT, backup TEXT,
@@ -64,6 +70,14 @@ class Store:
                 self.db.execute("INSERT INTO games VALUES (?,?)", (game["id"], json.dumps(game)))
         except sqlite3.IntegrityError as exc:
             raise ValueError("Game ID already exists; choose a unique ID") from exc
+
+    def set_kit_colors(self, gid, colors):
+        from .jerseys import COLORS
+        if set(colors)!={'team','opponent'} or any(c is not None and c not in COLORS for c in colors.values()):
+            raise ValueError("Unsupported kit colors")
+        with self.db:
+            self.db.execute("UPDATE games SET payload=json_set(payload,'$.kit_colors',json(?)) WHERE id=?",
+                            (json.dumps(colors),gid))
 
     def games(self):
         return [json.loads(r[0]) for r in self.db.execute("SELECT payload FROM games ORDER BY id")]
@@ -262,7 +276,8 @@ class Store:
         from .initial import proposals
         from .plays import export_rows
         possessions,shots=export_rows(self,game_id)
-        return dict(match_analysis_jobs=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM match_analysis_jobs WHERE game_id=?',(game_id,))],
+        from .scenes import stored_windows
+        return dict(camera_windows=stored_windows(self,game_id),match_analysis_jobs=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM match_analysis_jobs WHERE game_id=?',(game_id,))],
                     initial_proposals=proposals(self,game_id),
                     initial_proposal_history=[dict(seq=seq,proposal_seq=pid,**json.loads(p)) for seq,pid,p in self.db.execute(
                         'SELECT e.seq,e.proposal_seq,e.payload FROM initial_proposal_events e JOIN initial_proposals p ON p.seq=e.proposal_seq WHERE p.game_id=? ORDER BY e.seq',(game_id,))],
@@ -270,6 +285,9 @@ class Store:
                     possessions=possessions,
                     field_reviews=self.field_reviews(game_id), suggestions=self.suggestions(game_id),
                     analysis_runs=self.audit_rows('analysis_runs',game_id),
+                    record_history=[dict(seq=seq,kind=kind,id=rid,revision=rev,record=json.loads(payload),changed_at=ts)
+                        for seq,kind,rid,rev,payload,ts in self.db.execute(
+                            'SELECT seq,kind,id,revision,payload,changed_at FROM history WHERE game_id=? ORDER BY seq',(game_id,))],
                     reference_examples=self.audit_rows('reference_examples',game_id),
                     field_review_history=[dict(seq=seq,kind=k,id=i,field=f,**json.loads(p)) for seq,k,i,f,p in self.db.execute(
                         'SELECT seq,kind,id,field,payload FROM field_reviews WHERE game_id=? ORDER BY seq',(game_id,))],

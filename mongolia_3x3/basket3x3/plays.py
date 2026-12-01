@@ -25,7 +25,7 @@ def scoring(play,shots):
     known=sum(v for v in values if v is not None) if any(v is not None for v in values) else None
     observed=play.get('points')
     total=observed
-    if total is None and play.get('complete') is True and values and None not in values:total=known
+    if total is None and play.get('complete') is True and play.get('attempts_complete') is not False and values and None not in values:total=known
     if total is None and play.get('complete') is True and play.get('ending')=='turnover' and not values:total=0
     conflict=observed is not None and known is not None and (known>observed or
         (play.get('attempts_complete') is True and None not in values and observed!=known))

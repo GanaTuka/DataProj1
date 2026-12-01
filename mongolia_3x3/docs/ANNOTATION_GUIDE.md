@@ -1,6 +1,6 @@
 # Annotation guide · version 0.2
 
-Scope: selected team's offensive possessions, one women's national-team match at a time.
+Scope: selected team's offensive possessions, one national-team match at a time.
 Record actual roster identity from a reliable match source. Never assume a track ID
 or shirt color proves identity. Label unclear shooters `unknown`.
 
@@ -19,8 +19,7 @@ timeouts and replays. The displayed game clock is a separate optional string.
 Log a real event only once; do not log its replay as a new attempt.
 The video player does not automatically populate the annotation form's timestamp.
 Use VLC or the frame preview to confirm release. OpenCV frame seeking is approximate,
-particularly for variable-frame-rate media. Transcode VFR files to CFR before tracking.
-Tracking uses original frame index / reported FPS and is intended for CFR footage.
+particularly for variable-frame-rate media. Use decoded presentation timestamps for frame exports and tracker alignment. Keep the original file as the timing reference.
 
 ## Possession definition (project convention)
 
@@ -125,3 +124,9 @@ resampling or hierarchical methods in a later research analysis. Split evaluatio
 by whole game, not randomly by adjacent frames. No causal claims from these summaries.
 
 Implementation, schema migration and evaluation: [ACCURACY_WORKFLOW.md](ACCURACY_WORKFLOW.md).
+
+## Continuous passage review
+
+Select a passage before opening predictions. Include opponent control, missed attempts, offensive rebounds, dead balls and empty footage. A missed shot followed by an offensive rebound and a second attempt stays in one possession. Link free throws to the originating possession only when the foul and sequence can be established. A cut, timeout or processing boundary alone cannot establish team control or a possession end. Mark the boundary incomplete if the footage cannot resolve it.
+
+Use Review for canonical corrections. Local court candidates, OCR plateaus and colored jerseys have distinct sources and cannot independently verify an attack. Keep the score update, release and outcome timestamps separate. Preserve conflicting observations when correcting a label.

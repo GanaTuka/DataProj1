@@ -40,7 +40,7 @@ def match_panel(store,game,prefix,state,fps,timeout_s):
         st.caption(f"The opening test sends up to {test_count} requests. Resume analysis processes unattempted clips. Failed clips require a separate retry. Keep the dashboard open during analysis.")
     if job:
         summary = progress_summary(job)
-        st.write(f"Status: {job['status'].replace('_',' ')} · {summary['possessions_saved']} possessions saved · {summary['shots_saved']} shots saved")
+        st.write(f"Status: {job['status'].replace('_',' ')} · this job added {summary['possessions_saved']} possession drafts and {summary['shots_saved']} shot drafts")
         if job.get('error'):st.error(job['error'])
         with st.expander('Clip progress, saved drafts and skipped events'):
             st.json(dict(clips=job['clips'],boundary_checks=job['extras'],unresolved_boundaries=job.get('unresolved_boundaries',[]),boundary_skipped=job.get('boundary_skipped',[])),expanded=False)

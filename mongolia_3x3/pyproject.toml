@@ -12,7 +12,7 @@ dependencies = []
 [project.optional-dependencies]
 gemini = ["google-genai>=1.75,<2", "python-dotenv>=1,<2"]
 app = ["streamlit>=1.66.1,<2", "pandas>=2.2,<3", "opencv-python>=4.10,<5"]
-tracking = ["ultralytics>=8.3,<9", "lap>=0.5.12"]
+tracking = ["ultralytics>=8.3,<9", "lap>=0.5.12", "filelock>=3"]
 
 [project.scripts]
 basket3x3 = "basket3x3.cli:main"
