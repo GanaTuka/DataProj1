@@ -17,7 +17,6 @@ No real matches, athletes, pretrained weights or national-team statistics are bu
 - Export current events as CSV and JSON; keep all state in local SQLite.
 - Run optional person tracking on a continuous camera segment and save CSV,
   one annotated preview image and runtime metadata. It does not fill event labels.
-- Run a synthetic demo without any match video or GPU.
 
 ## Gemini match annotation
 
@@ -36,12 +35,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e '.[app]'
-python -m basket3x3.cli demo
 streamlit run app.py --server.address 127.0.0.1
 ```
 
 Open the local URL printed by Streamlit (normally http://localhost:8501).
-The demo has invented players and outcomes, prominently marked SYNTHETIC.
 Select "Register a local match" to begin real work. The app never downloads a match.
 Do not start by registering a highlight reel.
 
@@ -60,13 +57,12 @@ changes are unnecessary:
 py -3 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -e ".[app]"
-.venv\Scripts\python.exe -m basket3x3.cli demo
 .venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 ```
 
 Open http://127.0.0.1:8501 in your browser. Keep the terminal open while using the
-dashboard; press **Ctrl+C** there to stop it. The demo is synthetic. To analyze a
-real match, register the local video and verified roster in the dashboard. Use a
+dashboard; press **Ctrl+C** there to stop it. To analyze a
+match, register the local video and verified roster in the dashboard. Use a
 Windows video path, such as `C:\Users\YourName\Videos\match.mp4`; paths saved on
 another computer must point to a file on this computer.
 
@@ -119,14 +115,14 @@ Run commands from the project directory with the virtual environment active.
 ```bash
 python -m basket3x3.cli inspect data/videos/mongolia_vs_opponent.mp4
 python -m basket3x3.cli games
-python -m basket3x3.cli report DEMO_SYNTHETIC
-python -m basket3x3.cli export DEMO_SYNTHETIC --out outputs/demo_export
+python -m basket3x3.cli report MGL_VS_POL_WOMEN_2025_SEMIFINAL
+python -m basket3x3.cli export MGL_VS_POL_WOMEN_2025_SEMIFINAL --out outputs/poland_export
 python -m unittest discover -s tests -v
 ```
 
 Exports refuse to replace an existing `game.json`; use a new output directory.
 For an alternate database put the option BEFORE the subcommand:
-`python -m basket3x3.cli --db data/pilot.sqlite demo`.
+`python -m basket3x3.cli --db data/pilot.sqlite init`.
 For the app set `BASKET3X3_DB=data/pilot.sqlite` in the shell before running Streamlit.
 
 From a notebook opened in the project directory, with this environment selected:
@@ -139,7 +135,7 @@ import pandas as pd
 store = Store('data/project.sqlite')
 try:
     print(store.games())
-    game_id = 'DEMO_SYNTHETIC'  # replace with your real match ID
+    game_id = 'MGL_VS_POL_WOMEN_2025_SEMIFINAL'  # replace with your real match ID
     shots = store.records(game_id, 'shot')
     possessions = store.records(game_id, 'possession')
     shooting_df = pd.DataFrame(shot_summary(shots, possessions, 'player'))
@@ -212,7 +208,6 @@ opponent differences prevent simple "good/bad player" conclusions.
 | `basket3x3/analytics.py` | Verified shot and possession summaries |
 | `basket3x3/video.py` | Video inspection and frame preview |
 | `basket3x3/tracking.py` | Optional bounded person tracking |
-| `basket3x3/demo.py` | Explicitly synthetic fixtures |
 | `basket3x3/cli.py` | Inspection, reports, exports and tracking commands |
 | `tests/test_core.py` | Metrics and data-integrity tests |
 

@@ -53,17 +53,18 @@ def main(store):
         register(store)
     games = store.games()
     if not games:
-        st.info("Register your first video above, or run: basket3x3 demo")
+        st.info("Register your first match video in the sidebar.")
         return
     lookup = {g["id"]: g for g in games}
     gid = st.sidebar.selectbox("Match", list(lookup), format_func=lambda k: lookup[k]["title"], key="game_id")
     game = lookup[gid]
     st.title(game["title"])
     st.caption(f"{game['team']} · {game['duration_s']/60:.1f} min of source video")
-    if game.get("synthetic"):
-        st.warning("SYNTHETIC DEMO: invented players and outcomes. No real Mongolia statistics.")
     shots, possessions = store.records(gid, "shot"), store.records(gid, "possession")
-    plays, home, video, review, analysis, export, settings = st.tabs(["Plays","Overview", "Video analysis", "Event review", "Game statistics", "Reports & export","Settings"],key="pages_"+gid)
+    plays, home, video, review, analysis, tracking, export, settings = st.tabs(["Plays","Overview", "Video analysis", "Event review", "Game statistics", "Tracking", "Reports & export","Settings"],key="pages_"+gid)
+    with tracking:
+        from basket3x3.tracking_ui import tracking_panel
+        tracking_panel(game,store)
     with plays:
         from basket3x3.play_ui import plays_panel
         plays_panel(store,game)
@@ -74,6 +75,8 @@ def main(store):
     with video:
         pilot_panel(store,game,f'review_{gid}_')
     with review:
+        from basket3x3.tracking_ui import event_handoff
+        event_handoff(store,game)
         st.subheader("Review match events")
         st.caption("Choose an event by video time, play its clip and save corrections in the editor.")
         initial_panel(store,game,f'review_{gid}_')
@@ -92,7 +95,7 @@ def main(store):
                         st.error(str(exc))
                 st.caption("Player playback time is not captured automatically. Enter event timestamps manually. For large files, use VLC alongside this app.")
             else:
-                st.info("No local video available for this match. Demo annotations still work.")
+                st.info("No local video available for this match.")
         results_panel(store,game,possessions,shots)
         with st.expander('Detailed editor · add, edit or delete events'):
             kind = st.radio("Event type", ["Possessions", "Shots"], horizontal=True, key=f"review_kind_{gid}")

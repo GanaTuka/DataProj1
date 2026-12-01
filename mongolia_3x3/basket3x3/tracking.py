@@ -33,7 +33,7 @@ def track(path, out, start=0, seconds=30, model_name="yolo11n.pt", device="auto"
     import subprocess
     from .frame_manifest import probe
     stream=probe(path)
-    decoded=subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_frames','-show_entries',
+    decoded=subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-read_intervals',f'%+{start+seconds+2}','-show_frames','-show_entries',
         'frame=best_effort_timestamp','-of','json',str(path)],capture_output=True,text=True,check=True)
     ticks=[int(f['best_effort_timestamp']) for f in json.loads(decoded.stdout)['frames']]
     base=Fraction(stream['time_base'])
@@ -44,11 +44,12 @@ def track(path, out, start=0, seconds=30, model_name="yolo11n.pt", device="auto"
     fields = ["run_id","segment_id","pts", "frame", "video_s", "track_id", "confidence", "x1", "y1", "x2", "y2"]
     begin = time.perf_counter()
     processed = 0
-    run_info = dict(video=meta, first_frame=first, end_frame_exclusive=last,
+    run_info = dict(video=meta, source_interval=[start,min(start+seconds,meta["duration_s"])], first_frame=first, end_frame_exclusive=last,
                     stream=stream,model=model_name, device=device, imgsz=imgsz,
                     ultralytics=ultralytics.__version__, torch=torch.__version__,
                     note="Person candidates only; identity and court membership unverified")
     status = "failed"
+    preview = None
     try:
         with (run / "tracks.csv").open("w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fields)
@@ -64,11 +65,27 @@ def track(path, out, start=0, seconds=30, model_name="yolo11n.pt", device="auto"
                     for box, ident, conf in zip(boxes.xyxy.cpu().tolist(), boxes.id.cpu().tolist(), boxes.conf.cpu().tolist()):
                         writer.writerow(dict(run_id=run.name,segment_id="segment_1",pts=ticks[idx], frame=idx, video_s=times[idx],
                                              track_id=int(ident), confidence=conf, **dict(zip(fields[-4:], box))))
+                annotated = result.plot()
+                if preview is None:
+                    preview = cv2.VideoWriter(str(run / "preview.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
+                                              meta["fps"], (frame.shape[1], frame.shape[0]))
+                    if not preview.isOpened():
+                        raise ValueError("Could not write tracking preview")
+                preview.write(annotated)
                 if processed == 0:
-                    cv2.imwrite(str(run / "preview.jpg"), result.plot())
+                    cv2.imwrite(str(run / "preview.jpg"), annotated)
                 processed += 1
+        if not processed:
+            raise ValueError("No decoded frames in this interval")
+        preview.release()
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(run / "preview.mp4"), "-an", "-vf", "scale=960:-2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                        str(run / "tracking.mp4")], check=True)
+        (run / "preview.mp4").unlink()
         status = "complete"
     finally:
+        if preview is not None:
+            preview.release()
         cap.release()
         elapsed = time.perf_counter() - begin
         run_info.update(status=status, processed_frames=processed, elapsed_s=elapsed,

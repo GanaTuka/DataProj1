@@ -77,7 +77,7 @@ def results_panel(store,game,possessions,shots):
                         missing.append(label+' explicitly unknown')
             if missing:item['uncertainty']=' · '.join(filter(None,[item['uncertainty'],', '.join(missing)]))
             if p.get('complete') is False:item['uncertainty']+=' · Incomplete possession boundary'
-            item['status']=r['status'].title()+(' · edited' if r.get('human_edited') else (' · Gemini' if r.get('ai_generated') else ''))
+            item['status']=r['status'].title()+(' · edited' if r.get('human_edited') else (' · '+r.get('annotator','AI draft') if r.get('ai_generated') else ''))
             rows.append(item)
             originals[kind,rid]=(item,r)
     if not rows:return

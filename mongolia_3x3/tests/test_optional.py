@@ -11,6 +11,19 @@ from basket3x3.demo import seed
 
 class IntegrationTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("cv2"), "OpenCV not installed")
+    def test_blue_jersey_requires_visible_court(self):
+        import numpy as np
+        from basket3x3.jerseys import blue_on_court
+        frame = np.zeros((120, 120, 3), dtype=np.uint8)
+        box = (40, 20, 60, 80)
+        frame[32:50, 45:55] = (115, 190, 170)
+        self.assertFalse(blue_on_court(frame, box))
+        frame[80:90] = (0, 10, 150)
+        self.assertTrue(blue_on_court(frame, box))
+        frame[32:50, 45:55] = (0, 0, 210)
+        self.assertFalse(blue_on_court(frame, box))
+
+    @unittest.skipUnless(importlib.util.find_spec("cv2"), "OpenCV not installed")
     def test_video_metadata_and_frame(self):
         import cv2
         import numpy as np

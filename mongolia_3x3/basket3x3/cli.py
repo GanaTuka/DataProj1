@@ -12,7 +12,6 @@ def main():
     parser.add_argument("--db", default="data/project.sqlite")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
-    sub.add_parser("demo")
     sub.add_parser("games")
     p = sub.add_parser("inspect"); p.add_argument("video")
     p = sub.add_parser("report"); p.add_argument("game_id")
@@ -61,9 +60,6 @@ def main():
                 result=evaluate(store,args.split)
             elif args.cmd == "init":
                 result = {"database": args.db}
-            elif args.cmd == "demo":
-                from .demo import seed
-                result = {"synthetic_game": seed(store)}
             elif args.cmd == "games":
                 result = store.games()
             elif args.cmd == "review-import":

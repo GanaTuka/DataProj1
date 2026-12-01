@@ -18,6 +18,8 @@ def describe(s):
 def plays_panel(store,game):
     gid=game['id'];plays,shots=export_rows(store,gid)
     st.subheader('Plays')
+    from .film_review_ui import film_review_panel
+    film, film_attempts = film_review_panel(store,game,plays,shots)
     if not plays:
         st.info('Analyze this match in Video analysis, or add a possession in Event review.');return
     linked=defaultdict(list)
@@ -27,10 +29,12 @@ def plays_panel(store,game):
     left,right=st.columns([3,2])
     with left:
         order=st.selectbox('Sort plays',['Video time','Play points · highest first','Play points · lowest first'],key='order_'+gid)
-        filter_by=st.selectbox('Show plays',['All','Free throws','Scoring conflicts','Missing shot outcomes'],key='filter_'+gid)
+        filter_by=st.selectbox('Show plays',['Mongolia possessions' if 'Mongolia' in game['team'] else 'Team possessions','Free throws','Scoring conflicts','Missing shot outcomes','Replays','Excluded plays'],key='filter_'+gid)
         rows=[]
         for p in plays:
-            rid=p['id'];ss=[s for s in linked[rid] if eligible(s)]
+            if (p['status']=='excluded')!=(filter_by=='Excluded plays'):continue
+            if p['status']!='excluded' and (p.get('live_status')=='replay')!=(filter_by=='Replays'):continue
+            rid=p['id'];ss=[s for s in linked[rid] if eligible(s) or filter_by=='Replays']
             missing=any(s['result']=='unknown' for s in ss) or (not ss and p['ending'] in ('made_basket','defensive_rebound'))
             if filter_by=='Free throws' and not any(s['attempt_kind']=='free_throw' for s in ss):continue
             if filter_by=='Scoring conflicts' and not p['scoring_conflict']:continue
@@ -43,6 +47,11 @@ def plays_panel(store,game):
                 issue=next((reason for reason in reasons if reason),issue)
             candidate=suggestion.get('candidate_label',suggestion.get('value'))
             hint=(f"Gemini: {candidate} · {suggestion.get('uncertainty_reason') or suggestion.get('observable_evidence','')}" if candidate and candidate!=p['primary_action'] else '')
+            excluded = [s for s in linked[rid] if s.get('exclusion_reason') and s.get('status')=='excluded']
+            if excluded and not ss:
+                issue = excluded[0]['exclusion_reason']
+            if filter_by=='Replays':
+                issue = 'Replay · excluded from live statistics'
             rows.append({'id':rid,'Play ID':p['play_id'],'Video time':f"{p['start_s']:.2f}–{p['end_s']:.2f}",
                 'Attack':p['primary_action'],'Shooter and shot':describe(ss[0]) if len(ss)==1 else f'{len(ss)} attempts',
                 'Result':ss[0]['result'] if len(ss)==1 else None,'Shot points':ss[0]['awarded_points'] if len(ss)==1 else None,
@@ -64,10 +73,19 @@ def plays_panel(store,game):
             ordered=rows[index+1:]+rows[:index+1]
             if any(r['priority'] for r in ordered):st.session_state[selection]=max(ordered,key=lambda r:r['priority'])['id']
         st.button('Next issue',on_click=next_issue,key='issue_'+gid)
-    p=byid[selected];ss=[s for s in linked[selected] if eligible(s)]
+    p=byid[selected];ss=[s for s in linked[selected] if eligible(s) or filter_by=='Replays']
     with right:
         st.markdown('### '+p['play_id'])
         st.caption(f"Original video {p['start_s']:.2f}–{p['end_s']:.2f} s")
+        if selected in film:
+            st.info('Film review · '+film[selected]['comment'])
+        elif p.get('film_comment'):
+            st.info('Film review · '+p['film_comment'])
+        elif linked[selected] and not ss:
+            for item in linked[selected]:
+                if item.get('exclusion_reason'):st.caption(item['exclusion_reason'])
+        if p.get('live_status')=='replay':
+            st.info('Broadcast replay · excluded from live play statistics.')
         prefix=gid+selected
         extra=st.toggle('More footage',key='wide_'+prefix)
         margin=10 if extra else 3
@@ -85,13 +103,27 @@ def plays_panel(store,game):
             options={s['id']:s for s in ss}
             aid=st.selectbox('Attempt',list(options),format_func=lambda k:f"{options[k]['video_s']:.2f} s · {describe(options[k])}",key='attempt_'+prefix)
             attempt=options[aid]
+            observation = film_attempts.get(aid)
+            if observation and observation['comment'] != film.get(selected, {}).get('comment'):
+                st.info(observation['finding']+' · '+observation['comment'])
             if len(ss)>1:
                 with st.expander('Attempts in release order',expanded=True):
                     st.table([dict(Shooter=describe(s),Release=s['video_s'],Location=s['zone'],Result=s['result'],Points=s['awarded_points']) for s in ss])
+        if p['status']=='excluded':
+            st.info(p.get('exclusion_reason') or 'Excluded from team statistics.')
+            if st.button('Restore to plays',key='restore_'+prefix):
+                try:
+                    commit_edits(store,gid,[('possession',p,{'status':'draft','exclusion_reason':''})]);st.rerun()
+                except ValueError as exc:st.error(str(exc))
+            return
+        if st.button('Exclude opponent possession',key='opponent_'+prefix):
+            try:
+                commit_edits(store,gid,[('possession',p,{'status':'excluded','exclusion_reason':'Opponent possession'})]);st.rerun()
+            except ValueError as exc:st.error(str(exc))
         key=prefix+str(p['revision'])+(attempt['id']+str(attempt['revision']) if attempt else '')
         with st.form('quick_'+key):
             actions=list(dict.fromkeys([*snapshot(store)['definitions']['primary_action'],p['primary_action']]))
-            attack=st.selectbox('Attack tactic',actions,index=actions.index(p['primary_action']),key='attack_'+key)
+            attack=st.selectbox('Attack tactic',actions,format_func=lambda x:x.replace('_',' ').capitalize(),index=actions.index(p['primary_action']),key='attack_'+key)
             release=None
             if not attempt:
                 release=st.number_input('Add observed attempt at original second',min_value=float(p['start_s']),max_value=float(p['end_s']),value=None,key='newrelease_'+key)
@@ -99,9 +131,9 @@ def plays_panel(store,game):
                 base=attempt or dict(shot_type='unknown',zone='unknown',result='unknown')
                 decision=st.selectbox('Shot correction',['Keep current','Made 1','Made 2','Miss','Free throw made','Free throw missed'],key='decision_'+key)
                 types=list(dict.fromkeys([*snapshot(store)['definitions']['shot_type'],base['shot_type']]))
-                finish=st.selectbox('Shot mechanics',types,index=types.index(base['shot_type']),key='finish_'+key)
+                finish=st.selectbox('Shot mechanics',types,format_func=lambda x:x.replace('_',' ').capitalize(),index=types.index(base['shot_type']),key='finish_'+key)
                 from .schema import ZONES
-                zone=st.selectbox('Location at release',ZONES,index=ZONES.index(base['zone']),key='zone_'+key)
+                zone=st.selectbox('Location at release',ZONES,format_func=lambda x:x.replace('_',' ').capitalize(),index=ZONES.index(base['zone']),key='zone_'+key)
                 jersey=st.text_input('Shooter jersey (blank if unknown)',value=base.get('jersey_number',''),key='jersey_'+key)
             points=st.number_input('Independently observed play points',min_value=0,value=int(p['points']) if p.get('points') is not None else None,key='total_'+key)
             if st.form_submit_button('Save play'):
