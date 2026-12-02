@@ -1,17 +1,17 @@
-"""Optional local OCR of a configured broadcast overlay."""
-import hashlib
-import json
 import re
-import shutil
 import subprocess
-import tempfile
-import time
-from pathlib import Path
-from .video import file_hash
 
-# Normalized rectangles from the lower-left graphic in the Poland pilot.
-POLAND_LAYOUT = {'team_score':[.215,.918,.247,.953], 'opponent_score':[.218,.871,.25,.907],
-                 'game_clock':[.227,.813,.292,.858]}
+POLAND_LAYOUT={'team_score': [0.215, 0.918, 0.247, 0.953], 'opponent_score': [0.218, 0.871, 0.25, 0.907], 'game_clock': [0.227, 0.813, 0.292, 0.858]}
+
+def validate_layout(layout):
+    if not isinstance(layout,dict):raise ValueError('Scoreboard layout must be an object')
+    for field,rect in layout.items():
+        if field not in ('team_score','opponent_score','game_clock','shot_clock') or not isinstance(rect,(list,tuple)) or len(rect)!=4:
+            raise ValueError('Use a supported scoreboard field and four normalized coordinates')
+        if not all(type(v) in (float,int) for v in rect):raise ValueError('Scoreboard coordinates must be numeric')
+        x,y,u,v=rect
+        if not 0<=x<u<=1 or not 0<=y<v<=1:raise ValueError('Invalid normalized scoreboard rectangle')
+    return layout
 
 
 def read_fields(image, layout):
@@ -60,48 +60,3 @@ def scoring_candidates(samples,field='team_score'):
         if value!=previous: first=sample['video_s']
         previous=value
     return evidence
-
-
-def scan_scoreboard(store,gid,start,end,layout,step=1):
-    """Bounded PTS-aligned passage, reusing the original-source hash from camera scan."""
-    import cv2
-    from .frame_manifest import probe
-    from fractions import Fraction
-    if not shutil.which('tesseract'): raise ValueError('Install tesseract-ocr and tesseract-ocr-eng for local scoreboard reading')
-    game=store.game(gid)
-    if not isinstance(layout,dict): raise ValueError("Use a JSON object for scoreboard regions")
-    if not 0<=start<end<=game['duration_s'] or end-start>60 or not 1<=step<=8 or not layout:
-        raise ValueError('Choose up to 60 seconds of footage, a sampling step of 1–8 seconds and at least one region')
-    path=Path(game['video_path'])
-    fingerprint=file_hash(path)
-    cfg=dict(version=2,source_sha256=fingerprint,interval=[float(start),float(end)],step_s=step,
-             layout=layout,engine=subprocess.check_output(['tesseract','--version'],text=True).splitlines()[0])
-    key=hashlib.sha256(json.dumps([gid,cfg],sort_keys=True).encode()).hexdigest()
-    row=store.db.execute("SELECT payload FROM analysis_runs WHERE game_id=? AND json_extract(payload,'$.run_id')=?",(gid,key)).fetchone()
-    if row:return json.loads(row[0])
-    begin=time.monotonic()
-    samples=[]
-    stream=probe(path)
-    base=Fraction(stream['time_base'])
-    with tempfile.TemporaryDirectory() as folder:
-        dest=Path(folder)/'frame.png'
-        t=start
-        while t<end:
-            cmd=['ffmpeg','-nostdin','-y','-v','info','-copyts','-noautorotate','-ss',str(t),'-i',str(path),
-                 '-map','0:v:0','-vf','showinfo','-frames:v','1','-threads','1',str(dest)]
-            out=subprocess.run(cmd,capture_output=True,text=True,check=True)
-            pts=re.search(r'n:\s*0\s+pts:\s*(-?\d+)',out.stderr)
-            if not pts or not dest.exists():raise ValueError('Cannot align scoreboard sample to source video')
-            seconds=float((int(pts[1])-stream.get('start_pts',0))*base)
-            if seconds<end:
-                samples.append(dict(video_s=seconds,pts=int(pts[1]),fields=read_fields(cv2.imread(str(dest)),layout)))
-            dest.unlink()
-            t+=step
-    result=dict(workflow='scoreboard_ocr_v1',run_id=key,status='completed',config=cfg,samples=samples,
-                team_changes=scoring_candidates(samples),opponent_changes=scoring_candidates(samples,'opponent_score'),
-                elapsed_s=time.monotonic()-begin)
-    with store.db:
-        store.db.execute("""INSERT INTO analysis_runs(game_id,payload) SELECT ?,? WHERE NOT EXISTS
-            (SELECT 1 FROM analysis_runs WHERE game_id=? AND json_extract(payload,'$.run_id')=?)""",
-            (gid,json.dumps(result),gid,key))
-    return result

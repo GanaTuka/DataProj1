@@ -1,5 +1,7 @@
 # Match workspace audit and implementation plan
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 The frontend is a single Streamlit entry point with three eager tabs. It uses native widgets, pandas tables and Streamlit bar charts. There is no separate routing or CSS framework. SQLite stores registered games, revisioned possession and shot payloads, and clip checkpoints. The manual Gemini submission path builds bounded MP4s and stores drafts. Editors, summary functions and validated CSV/JSON downloads already work.
 
 | Observed issue | Implementation stage |

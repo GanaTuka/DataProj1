@@ -1,5 +1,7 @@
 ## Switch models for unfinished clips
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 Use **Model for unfinished clips** to select `gemini-3.1-flash-lite` while retaining the saved job. Changing only `GEMINI_MODEL` previously changed the hashed job identity; the dashboard now explicitly resumes the saved job ID across model changes. Its source, FPS, clip length and overlap must still match. Completed clips are never regenerated. Per-clip `requested_model`, successful `backend_version`, and the existing per-request audit distinguish models across attempts. The model choice is passed explicitly to the SDK rather than changing credentials or global environment variables.
 
 For Poland, keep **20-second clips / 5-second overlap / 4 fps / 300 seconds**. Under **Test one unfinished clip**, choose **135–155 s**, click **Preview test clip (local only)**, then **Test selected clip**. The test sends exactly one request and no boundary checks. Local frames at 135, 140, 145 and 150 seconds showed active court play; this sampling does not verify precise event boundaries. Inspect the new drafts and event clips in the existing editors. If the results look useful, click **Resume analysis** for unattempted clips and **Resume retry** under Retry failed clips for unresolved shorter requests. The preview counts both unattempted clips and planned retry requests, plus the remaining capped boundary budget. Processing is sequential and a **429 pauses the job** with progress retained.

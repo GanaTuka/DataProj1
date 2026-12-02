@@ -1,0 +1,5 @@
+# Automated review
+
+Each primary passage and blind reviewer passage are decoded separately with offset sampling. The reviewer sees footage and registration metadata; it does not receive the first response. The same model can make correlated errors. When observations disagree, the source is examined again around the disputed timestamp, up to the generation budget. A later empty result does not prove absence. Raw responses remain available even when parsing fails.
+
+A release and an outcome need separate source frames in chronological order. Free throws cannot be assigned two points. Compatible live release observations, known team, a nearby sports-ball proposal, a visible made outcome, compatible value and a unique temporally plausible OCR transition can support awarded points. Competing attempts suppress admission. Replays and exact repeated observations have separate dispositions. Unknown-team events are excluded from selected-team confirmed analytics. These are experimental acceptance rules. No probability calibration or missed-attempt recall has been established.

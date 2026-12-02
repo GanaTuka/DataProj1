@@ -1,5 +1,7 @@
 # Data and provenance
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 ```mermaid
 erDiagram
  MATCH ||--o{ POSSESSION : contains

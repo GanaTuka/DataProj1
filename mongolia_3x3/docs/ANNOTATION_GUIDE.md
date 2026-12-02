@@ -1,5 +1,7 @@
 # Annotation guide · version 0.2
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 Scope: selected team's offensive possessions, one national-team match at a time.
 Record actual roster identity from a reliable match source. Never assume a track ID
 or shirt color proves identity. Label unclear shooters `unknown`.

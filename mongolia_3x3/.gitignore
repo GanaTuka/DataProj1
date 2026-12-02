@@ -11,3 +11,4 @@ outputs/*
 .env
 .env.*
 !.env.example
+data/quarantine/

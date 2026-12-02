@@ -1,5 +1,7 @@
 # Next research milestones
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 1. Blindly annotate disjoint continuous passages, including possessions without attempts. Obtain a second reviewer on a subset. Freeze each method's predictions and report denominators before tuning on errors.
 2. Expand to independent matches and repeat the camera-cut and scoreboard calibration experiments. Label wide/close/replay transitions and track sudden pans. Evaluate court proposals against those annotations before using them to infer live coverage.
 3. Improve missed-attempt and control-transition detection. The current small YOLO model found zero sports balls across eight sampled Poland frames at 16–17.75 s. Label ball, players, rim, officials and difficult negatives. Measure detection recall and track fragmentation before inferring ball ownership or image trajectories.

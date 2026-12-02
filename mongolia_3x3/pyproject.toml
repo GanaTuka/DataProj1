@@ -4,14 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mongolia-3x3"
-version = "0.1.0"
-description = "Human-verified women's 3x3 basketball video analysis"
+version = "2.1.0"
+description = "Autonomous women's 3x3 basketball video analysis"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-gemini = ["google-genai>=1.75,<2", "python-dotenv>=1,<2"]
-app = ["streamlit>=1.66.1,<2", "pandas>=2.2,<3", "opencv-python>=4.10,<5"]
+app = ["streamlit>=1.66.1,<2", "pandas>=2.2,<3", "opencv-python>=4.10,<5", "filelock>=3"]
 tracking = ["ultralytics>=8.3,<9", "lap>=0.5.12", "filelock>=3"]
 
 [project.scripts]

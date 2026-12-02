@@ -1,5 +1,7 @@
 # Validation — 2026-10-24
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 Passed: 16 unittest checks (14 data/metric integrity checks and 2 integration checks).
 The integration checks cover Streamlit demo rendering, possession/shot edits and
 persistence, plus synthetic video metadata and frame extraction.

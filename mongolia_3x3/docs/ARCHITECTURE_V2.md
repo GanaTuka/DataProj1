@@ -1,5 +1,7 @@
 # V2 architecture and migration audit
 
+Historical V2 document. For the current runtime see [V2.1 architecture](ARCHITECTURE_V2_1.md).
+
 ## Pilot baseline
 
 The local working tree and remote HEAD both pointed to c1244ca before this change. The live SQLite database held two registered original videos, 245 canonical records, 323 revision entries, 678 suggestions, 260 analysis audit entries, two match jobs and four reference-example entries. The pre-change suite passed 118 tests. The backup uses SQLite's online backup API and passed an integrity check.

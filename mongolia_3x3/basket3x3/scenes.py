@@ -1,15 +1,5 @@
-"""Local camera-transition evidence in original video seconds. No event writes."""
-import hashlib
-import json
-import math
 import re
 import subprocess
-import time
-from pathlib import Path
-
-from .plays import eligible
-from .video import file_hash, inspect_video
-
 
 def scan_window(path, start, end, fps, threshold):
     # Warm up the two frame differences used by scdet across checkpoint edges.
@@ -35,54 +25,6 @@ def scan_window(path, start, end, fps, threshold):
     return dict(samples=samples, cuts=cuts)
 
 
-def scan_match(store, gid, fps=2, threshold=12, limit=None, progress=None):
-    if not 1 <= fps <= 8 or not 1 <= threshold <= 100 or (limit is not None and limit < 1):
-        raise ValueError('Invalid sampling rate, threshold or window limit')
-    path = Path(store.game(gid)['video_path'])
-    meta = inspect_video(path)
-    from .frame_manifest import probe
-    from fractions import Fraction
-    stream = probe(path)
-    # Container duration can include trailing audio.
-    reported=stream.get('duration')
-    duration=float(reported) if reported and reported!='N/A' else meta['duration_s']
-    if not math.isfinite(duration) or duration <= 0:
-        raise ValueError('Video stream has no positive duration')
-    stat = path.stat()
-    fingerprint=file_hash(path)
-    config = dict(version=1, source_sha256=fingerprint, duration_s=duration,
-                  stream_time_base=str(Fraction(stream['time_base'])), fps=fps, threshold=threshold,
-                  window_s=60, size=[160,90], ffmpeg=subprocess.check_output(
-                      ['ffmpeg','-version'], text=True).splitlines()[0])
-    key = hashlib.sha256(json.dumps([gid,config],sort_keys=True).encode()).hexdigest()
-    planned = math.ceil(duration/60)
-    processed = 0
-    for idx in range(planned):
-        old = store.db.execute('SELECT status FROM scene_windows_v1 WHERE job=? AND idx=?',(key,idx)).fetchone()
-        if old and old[0]=='completed':
-            continue
-        start, end = 60*idx, min(60*(idx+1), duration)
-        begin = time.monotonic()
-        try:
-            data = scan_window(path,start,end,fps,threshold)
-            if path.stat().st_mtime_ns != stat.st_mtime_ns or path.stat().st_size != stat.st_size:
-                raise ValueError('Source changed during scan')
-            status = 'completed'
-        except (ValueError, OSError) as exc:
-            data, status = dict(error=str(exc)), 'failed'
-        with store.db:
-            store.db.execute("""INSERT INTO scene_windows_v1 VALUES(?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(job,idx) DO UPDATE SET status=excluded.status,payload=excluded.payload,
-                elapsed_s=excluded.elapsed_s WHERE scene_windows_v1.status!='completed'""",
-                (key,idx,gid,json.dumps(config),start,end,status,json.dumps(data),time.monotonic()-begin,planned))
-        if progress: progress(idx+1,planned)
-        if status=='failed': raise ValueError(data['error'])
-        processed += 1
-        if processed == limit: break
-    return dict(job=key, planned=planned, processed_this_run=processed, completed=store.db.execute(
-        "SELECT count(*) FROM scene_windows_v1 WHERE job=? AND status='completed'",(key,)).fetchone()[0])
-
-
 def camera_segments(windows):
     """Checkpoint edges are not camera cuts. Gaps are never bridged."""
     segments = []
@@ -95,26 +37,6 @@ def camera_segments(windows):
             edges=edges[1:]
         segments.extend([a,b] for a,b in zip(edges,edges[1:]))
     return segments
-
-
-def tracking_intervals(segments, plays, replay_intervals, team):
-    for p in plays:
-        window=p.get('tracking_window')
-        if not eligible(p) or not window or p.get('team') not in (team,None,'','unknown'): continue
-        for a,b in segments:
-            start=max(a,window[0],p['start_s'])
-            end=min(b,window[1],p['end_s'])
-            if end-start>=1 and not any(x<end and y>start for x,y in replay_intervals):
-                yield dict(possession_id=p['id'],start_s=start,end_s=end,
-                           evidence='Reviewed live court interval within candidate camera segment')
-
-
-def stored_windows(store, gid):
-    rows = store.db.execute("""SELECT job,idx,config,start_s,end_s,status,payload,elapsed_s,planned
-        FROM scene_windows_v1 WHERE game_id=? ORDER BY job,idx""",(gid,))
-    return [dict(job=job,index=idx,config=json.loads(cfg),start_s=a,end_s=b,status=status,
-                 evidence=json.loads(payload),elapsed_s=elapsed,planned=planned)
-            for job,idx,cfg,a,b,status,payload,elapsed,planned in rows]
 
 
 def court_proposals(path, segments):
@@ -146,20 +68,3 @@ def court_proposals(path, segments):
                                   team_control='unknown',live_status='unknown',samples=votes))
     finally:cap.release()
     return proposals
-
-
-def scan_courts(store, game, job, segments, source_hash, progress=None):
-    """Cache independently sampled segments; new cuts only invalidate affected intervals."""
-    if file_hash(game['video_path'])!=source_hash:raise ValueError('Camera evidence belongs to another source version')
-    for i,(a,b) in enumerate(segments):
-        if b-a<2:continue
-        key=hashlib.sha256(json.dumps(['neutral-court-v1',game['id'],job,a,b]).encode()).hexdigest()
-        if not store.db.execute("SELECT 1 FROM analysis_runs WHERE game_id=? AND json_extract(payload,'$.run_id')=?",
-                                (game['id'],key)).fetchone():
-            data=court_proposals(game['video_path'],[(a,b)])[0]
-            record=dict(data,run_id=key,workflow='neutral_court_v1',source_sha256=source_hash,scene_job=job,status='completed')
-            with store.db:
-                store.db.execute("""INSERT INTO analysis_runs(game_id,payload) SELECT ?,? WHERE NOT EXISTS
-                    (SELECT 1 FROM analysis_runs WHERE game_id=? AND json_extract(payload,'$.run_id')=?)""",
-                    (game['id'],json.dumps(record),game['id'],key))
-        if progress:progress(i+1,len(segments))

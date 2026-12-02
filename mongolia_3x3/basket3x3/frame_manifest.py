@@ -1,38 +1,13 @@
-"""Original-pixel frame samples. Presentation timestamps are in video stream time base."""
 import json
 import re
 import subprocess
-from fractions import Fraction
 from pathlib import Path
-from .plays import export_rows
-from .video import file_hash
-
+from fractions import Fraction
 
 def probe(path):
     data=subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_entries',
         'stream=width,height,time_base,start_pts,codec_name,avg_frame_rate,duration','-of','json',str(path)],capture_output=True,check=True,text=True)
     return json.loads(data.stdout)['streams'][0]
-
-
-def manifest(store,gid):
-    game=store.game(gid);path=Path(game['video_path'])
-    stat=path.stat()
-    stream=probe(path)
-    fingerprint=file_hash(path)
-    ps,shots=export_rows(store,gid);parents={p['id']:p for p in ps}
-    bucket=int(fingerprint[:8],16)%10
-    attempts=[]
-    for shot in shots:
-        p=parents[shot['possession_id']]
-        attempts.append(dict(play_id=p['play_id'],possession_id=p['id'],attempt_id=shot['id'],
-            possession_interval=[p['start_s'],p['end_s']],release_s=shot['video_s'],release_interval=shot.get('release_interval'),
-            outcome_interval=shot.get('outcome_interval'),camera_segment=shot.get('camera_segment'),
-            live_status=shot.get('live_status','unknown'),status=shot['status'],duplicate_of=shot.get('duplicate_of'),
-            label_source=shot.get('label_source',shot['annotator']),result=shot['result'],awarded_points=shot['awarded_points']))
-    return dict(version=2,match_id=gid,source=str(path),sha256=fingerprint,source_size=stat.st_size,source_mtime_ns=stat.st_mtime_ns,stream=stream,
-        transform=dict(crop=None,resize=None,autorotate=False),split='test' if bucket==0 else 'validation' if bucket==1 else 'train',
-        plays=[dict(play_id=p['play_id'],possession_id=p['id'],start_s=p['start_s'],end_s=p['end_s']) for p in ps],attempts=attempts,
-        box_classes=['player','ball','rim'],frame_states=['unlabeled','reviewed_empty','model_proposals','reviewed_boxes'])
 
 
 def extract_sample(data,attempt_id,out):

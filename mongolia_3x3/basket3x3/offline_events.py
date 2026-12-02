@@ -1,14 +1,6 @@
-"""Reconstruct candidate possessions from explicitly observed control transitions."""
-import hashlib
-import json
 import math
 
-from .passages import append_once
-from .video import file_hash
-
-KINDS={'gain_control','end_control','loose_ball','dead_ball','offensive_rebound',
-       'release','outcome','cut','replay','free_throw_release'}
-
+KINDS={'cut', 'loose_ball', 'offensive_rebound', 'gain_control', 'dead_ball', 'release', 'free_throw_release', 'outcome', 'end_control', 'replay'}
 
 def reconstruct(observations, team, opponent, duration):
     by_id={}
@@ -34,6 +26,7 @@ def reconstruct(observations, team, opponent, duration):
     attempts={}
     unresolved=[]
     current=None
+    interrupted=None
     for obs in sorted(by_id.values(),key=lambda o:o['time_s']):
         t,kind=obs['time_s'],obs['kind']
         if kind=='replay' or obs.get('live_status')=='replay':continue
@@ -48,6 +41,10 @@ def reconstruct(observations, team, opponent, duration):
                 if len(known)>1:unresolved.append(dict(observation=obs['id'],reason='Attempt outcomes disagree'))
             continue
         if kind=='gain_control':
+            if interrupted:
+                unresolved.append(dict(observation=obs['id'],previous_possession=interrupted,
+                    reason='Camera interruption; control continuity requires additional visual evidence'))
+                interrupted=None
             if current is not None:
                 if current['team']==obs['team']:
                     current['evidence'].append(obs['id'])
@@ -61,8 +58,13 @@ def reconstruct(observations, team, opponent, duration):
         if current is None:
             unresolved.append(dict(observation=obs['id'],reason='Control start unavailable'))
             continue
+        if obs.get('team') not in (None,'unknown',current['team']):
+            unresolved.append(dict(observation=obs['id'],reason='Observed team differs from open possession'))
+            continue
         current['evidence'].append(obs['id'])
         if kind=='cut':
+            interrupted=current['id']
+            current['boundary_issue']='Camera interruption; end not observed'
             current=None
         elif kind=='end_control':
             current.update(end_s=t,ending=obs.get('ending','unknown'),complete=True)
@@ -78,17 +80,3 @@ def reconstruct(observations, team, opponent, duration):
             current['attempts'].append(shot)
         # Loose balls, dead balls and offensive rebounds carry evidence without inventing an end.
     return dict(possessions=plays,unresolved=unresolved)
-
-
-def import_observations(store,gid,bundle):
-    game=store.game(gid)
-    if not isinstance(bundle,dict) or bundle.get('version')!=1 or bundle.get('match_id')!=gid:
-        raise ValueError('Expected version 1 observations for the selected match')
-    if not isinstance(bundle.get('provider'),str) or not bundle['provider'].strip():
-        raise ValueError('Source reviewer or provider is required')
-    if not isinstance(bundle.get('observations'),list):raise ValueError('Expected a list of observations')
-    if file_hash(game['video_path'])!=bundle.get('source_sha256'):raise ValueError('Source fingerprint mismatch')
-    result=reconstruct(bundle['observations'],game['team'],game['opponent'],game['duration_s'])
-    key=hashlib.sha256(json.dumps(bundle,sort_keys=True,allow_nan=False).encode()).hexdigest()
-    append_once(store,gid,dict(workflow='offline_transitions_v1',status='completed',run_id=key,raw=bundle,candidates=result))
-    return result
