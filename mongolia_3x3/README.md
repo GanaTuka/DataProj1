@@ -1,29 +1,78 @@
-# Mongolia 3×3 autonomous video analytics
+# Mongolia 3×3 · Багийн ашиглах заавар
 
-Register an original broadcast, open **Analyze**, and select **Run Full Analysis**. Results separate model candidates, unresolved evidence and automatically accepted fields. Registration, roster and kit metadata are the only V2 inputs admitted to a new generation.
+Энэ апп эх бичлэгээс тоглолтын үйл явдлыг илрүүлж, анхны дүрс, загварын санал, тодорхойгүй үлдсэн үр дүнг хамтад нь хадгалдаг. **Багийн хувьд хамгийн энгийн хувилбар нь нэг шинжилгээний компьютер сонгож, тоглолт бүрийг тэнд нэг удаа бүртгэх.** Ижил бичлэгийг хүн бүр татаж, олон цагийн шинжилгээг давтах шаардлагагүй.
+
+Код өөрчлөхийн өмнө [багийн гишүүн ба AI агентын ажиллах дүрэм](../AGENTS.md)-ийг уншина уу.
+
+## Видео хэний компьютерт байх вэ?
+
+| Ажиллах хэлбэр | Видеог хаана байрлуулах вэ? | Гишүүний хийх зүйл |
+|---|---|---|
+| Нэг компьютер дээр хамтрах | Апп ажиллаж буй компьютерийн диск эсвэл түүнд холбосон, унших эрхтэй диск дээр нэг хувь байхад болно. | Хариуцсан хүн бичлэгийг нэг удаа бүртгэнэ. Бусад нь ижил dashboard ашиглах эсвэл экспортолсон тайлан авна. |
+| Гишүүн бүр өөрөө шинжлэх | Тухайн гишүүний компьютерээс уншигдах эх файл хэрэгтэй. | Кодоо clone хийж, доорх заавраар суулгаад **өөрийн** файлын замаар бүртгэнэ. Компьютер бүр тусдаа үр дүн, SQLite сантай. |
+
+**Original video path** талбар серверийн файлыг нээдэг. Хөтчөөс файл upload хийх боломж одоогоор байхгүй. Жишээ нь Бат өөрийн laptop-оос танай dashboard руу ороод өөрийн Downloads замыг бичвэл сервер тэр файлыг харахгүй. Та багийнхаа өмнөөс эх файлыг USB, зөвшөөрөлтэй багийн Drive эсвэл дотоод хадгалалтаас сервер рүү хуулж болно. Drive-ийн хуваалцах URL оруулахын оронд файлаа татаж эсвэл диск болгон холбоно.
+
+GitHub-д код, тест, баримтжуулалтаа хадгал. Олон GB эх бичлэгийг тусад нь хадгалж, багтаа **Match ID, файлын нэр, хандах эрхтэй холбоос, SHA-256** бүхий жагсаалт өг. Ubuntu дээр `sha256sum "data/videos/poland.mp4"` командаар хуулбарууд ижил эсэхийг шалгана. GitHub ердийн Git push-д нэг файл 100 MiB-аас том бол хориглодог. [GitHub-ийн албан ёсны хязгаар](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)
+
+## Шинэ компьютер дээр эхнээс нь суулгах
+
+Доорх команд Ubuntu-д зориулагдсан. Windows хэрэглэгчид төв dashboard ашиглавал зөвхөн хөтөч болон олгосон хандалт хэрэгтэй. Өөрийн Windows компьютер дээр боловсруулах бол Ubuntu бүхий WSL2 дотор доорх алхмуудыг хийж болно. Энэ хувилбарыг багийн Windows төхөөрөмж дээр тусад нь турших шаардлагатай. WSL доторх Windows дискний замын жишээ нь `/mnt/c/Videos/poland.mp4`. Ollama-г мөн апптай ижил Ubuntu орчноос ажиллуулбал localhost хаяг таарна.
+
+1. Сонгосон ажлын хавтсаасаа төслийг татаж, **app.py байгаа дэд хавтас** руу орно. Python 3.10 буюу түүнээс шинэ хувилбар хэрэгтэй.
+
+   ```bash
+   sudo apt update
+   sudo apt install git python3 python3-venv ffmpeg tesseract-ocr tesseract-ocr-eng curl
+   git clone https://github.com/GanaTuka/DataProj1.git
+   cd DataProj1/mongolia_3x3
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install -e '.[app,tracking]'
+   ```
+
+2. Локал шинжилгээний загваруудаа нэг удаа бэлдэнэ. Ollama-г суулгаад ажиллуул. Хэрэв `ollama list` дээр connection refused гарвал өөр терминалд `ollama serve` ажиллуулж үлдээнэ. API түлхүүр хэрэггүй. [Ollama суулгах](https://ollama.com/download)
+
+   ```bash
+   ollama pull qwen3-vl:2b-instruct
+   ollama show qwen3-vl:2b-instruct
+   curl -fL https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt -o yolo11n.pt
+   ```
+
+3. Аппаа ажиллуулна. Тест болон dashboard-ийг доорх командуудаар төслийн дэд хавтаснаас нээнэ.
+
+   ```bash
+   python -m unittest discover -s tests
+   python -m streamlit run app.py --server.address 127.0.0.1
+   ```
+
+   Хөтөч дээр `http://127.0.0.1:8501` нээнэ. Дараагийн удаа clone, install, pull алхмуудыг давтахгүй. Төслийн дэд хавтсанд орж виртуал орчноо идэвхжүүлээд Streamlit командаа ажиллуулна.
+
+## Эхний тоглолтоо ажиллуулах
+
+1. Эх MP4 файлаа `data/videos/` дотор хуулна, эсвэл тогтвортой байрлах өөр дискэн дээр үлдээнэ.
+2. **Matches → Register original match** дээр давтагдахгүй Match ID, нэр, багууд, өмсгөлийн өнгө болон замыг оруулна. Замын жишээ нь `data/videos/poland.mp4`. Хоосон шинэ суулгац автоматаар өөрийн санг үүсгэнэ. Хуучин V2 сантай компьютер дээр л [шилжүүлэлтийн заавар](docs/DATA_MIGRATION_REPORT.md) хамаарна.
+3. Шаардлагатай бол **Configure broadcast scoreboard** хэсэгт тухайн нэвтрүүлгийн онооны самбарын мужийг тохируулна. Эхний туршилтад **Analyze → Analysis settings → Analyze selected original interval** сонгож богино хэсэг ажиллуул. Бэлэн болсон үед хэсгийн сонголтыг аваад **Run Full Analysis** дарна.
+4. Тухайн ажлын **generation ID**-г хадгал. Завсарлавал тэр үеэ сонгоод **Resume or retry generation** дарна. **Results**-ээс үйл явдал ба бичлэгийг, **Analytics**-аас тооцоог харна. **Dataset → Download generation evidence** нь багт дамжуулах JSON гаргана. Видеоны хамралт 100% болсон ч бүх шидэлтийг зөв илрүүлсэн гэсэн дүгнэлт хийхгүй.
+
+## Нэг dashboard-ийг багтаа ашиглуулах
+
+Анхны команд зөвхөн тухайн компьютерт dashboard нээнэ. Төв компьютер дээр SSH эрхтэй багийн гишүүн өөрийн компьютерээс доорх туннелийг нээж болно. `user`, `team-host` хоёрыг төв компьютерийн SSH хэрэглэгч ба бодит hostname/IP-аар солино.
 
 ```bash
-cd /home/ganaa/Downloads/mongolia_3x3_starter/mongolia_3x3
-source .venv/bin/activate
-python -m pip install -e '.[app,tracking]'
-# Ubuntu system dependencies
-sudo apt install ffmpeg tesseract-ocr tesseract-ocr-eng
-# With a local Ollama installation and server running
-ollama pull qwen3-vl:2b-instruct
-export BASKET3X3_MODEL=qwen3-vl:2b-instruct
-streamlit run app.py --server.address 127.0.0.1
+ssh -N -L 8502:127.0.0.1:8501 user@team-host
 ```
 
-The detector requires a local yolo11n.pt. The migration has already run on the pilot workstation. For another V2 checkout, run `python -m basket3x3.migrate` before launch. For an unseen match, register its original video directly in Matches.
+Туннель нээлттэй байх үед гишүүн `http://127.0.0.1:8502` хаягаар орно. Төв компьютер асаалттай, сүлжээгээр хүрэх боломжтой, Streamlit ажиллаж байх ёстой. Апп дотроо хэрэглэгчийн эрхийн ялгаа байхгүй тул эдгээр гишүүд ажил эхлүүлэх, зогсоох боломжтой. Зөвхөн үр дүн үзүүлэх хүнд JSON экспорт хуваалцах нь хялбар. Нийтийн интернэтэд dashboard болон Ollama портыг шууд нээхгүй.
 
-```bash
-basket3x3 run MGL_VS_POL_WOMEN_2025_SEMIFINAL --model qwen3-vl:2b-instruct --interval 600 616
-basket3x3 run MGL_VS_POL_WOMEN_2025_SEMIFINAL --model qwen3-vl:2b-instruct
-basket3x3 status GENERATION
-basket3x3 pause GENERATION
-basket3x3 resume GENERATION
-basket3x3 export GENERATION fresh-generation.json
-python -m unittest discover -s tests
-```
+## Юуг өөрчилж болох, юуг хамгаалах вэ?
 
-[Architecture](docs/ARCHITECTURE_V2_1.md) · [Migration](docs/DATA_MIGRATION_REPORT.md) · [Experiments](docs/REAL_VIDEO_EXPERIMENTS.md) · [Limitations](docs/KNOWN_LIMITATIONS.md)
+- **Төслийн байрлал чөлөөтэй.** Кодод хөгжүүлэгчийн home зам шаардахгүй. Харин `yolo11n.pt`, `data/autonomous.sqlite`, `outputs/` нь анхдагчаар **ажиллуулсан хавтаснаас** тооцогдоно. Иймээс команд бүрийг `app.py` байгаа газраас ажиллуул.
+- **Бүртгэсний дараа видеоны зам чухал.** Апп харьцангуй замыг ч бүртгэхдээ тухайн компьютерийн абсолют зам болгож хадгална. Шинжилгээ эх бичлэгийн SHA-256-г шалгадаг. Ажил дуустал файлыг зөөх, нэр солих, тайрах, дахин encode хийхээс зайлсхий. Өөр компьютерт шинэ шинжилгээ эхлэх бол тухайн компьютерийн замаар шинээр бүртгэ. SQLite-г дангаар хуулснаар хуучин зам болон үргэлжлүүлэх орчин автоматаар шилжихгүй.
+- **Нэг тоглолтод нэг хариуцагч томил.** Шинжилгээ явж байхад өөр хүн **Cancel** эсвэл **Start a new generation** дарахгүй. Компьютерээ авч явах бол **Pause** дараад одоогийн хүсэлт дуусахыг хүлээ.
+- **Өгөгдлийн санг Git эсвэл Drive-аар зэрэг засварлахгүй.** Амьд SQLite файлыг cloud sync хавтаст байрлуулахгүй. Checkpoint ба үр дүнгээ хамгаалахын тулд SQLite-ийн online backup ашигла. Экспорт нь үргэлжлүүлэн ажиллуулах бүрэн backup-ийг орлохгүй.
+- **Git-д юу орохыг шалга.** `data/videos/` дахь бичлэгүүд, `*.sqlite*`, `*.pt`, `.env`, `outputs/` болон `data/quarantine/` ignore хийгдсэн. Өөр хавтсанд тавьсан MP4 автоматаар ignore болох баталгаа байхгүй. Push хийхийн өмнө `git diff --cached --name-status` шалга.
+
+**Дараагийн хэрэгтэй сайжруулалт:** олон гишүүн төв сервер дээр ажиллавал серверийн видео сангаас файл сонгох жагсаалт нэмэх нь урт зам бичих алдааг багасгана. Өөр төхөөрөмж рүү одоо явж буй шинжилгээг шилжүүлэх хэрэг гарвал ижил SHA-256-тай эх файлд замыг аюулгүй дахин холбох боломж тусдаа хэрэгтэй.
+
+[Архитектур](docs/ARCHITECTURE_V2_1.md) · [Шинжилгээг үргэлжлүүлэх](docs/PROCESSING_PIPELINE.md) · [Туршилт](docs/REAL_VIDEO_EXPERIMENTS.md) · [Хязгаарлалт](docs/KNOWN_LIMITATIONS.md)
