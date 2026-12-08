@@ -13,6 +13,15 @@ from basket3x3.vision_provider import model_info
 st.set_page_config(page_title='Mongolia 3×3 · Match analysis',layout='wide')
 
 
+def launch_worker(path, key):
+    logdir=Path('outputs/autonomous')
+    logdir.mkdir(parents=True,exist_ok=True)
+    with (logdir/(key+'.log')).open('a') as log:
+        subprocess.Popen([sys.executable,'-m','basket3x3.cli','--db',str(path),'resume',key],
+                         stdout=log,stderr=log,start_new_session=True)
+    st.success('Шинжилгээ эхэлсэн · '+key)
+
+
 def main(db,path):
     st.sidebar.title('Mongolia 3×3')
     page=st.sidebar.radio('Workspace',['Matches','Analyze','Results','Analytics','Dataset'],key='workspace')
@@ -34,6 +43,12 @@ def main(db,path):
     game=matches[gid];st.title(game['title'])
     rows=db.execute('select * from runs where match_id=? order by rowid desc',(gid,)).fetchall()
     if page=='Matches':
+        if st.button('Бүтэн шинжилгээ эхлүүлэх · Run Full Analysis & Build Report',type='primary',key='match-run-full'):
+            model=os.environ.get('BASKET3X3_MODEL','qwen3-vl:2b-instruct')
+            model_info(model)
+            key=start(db,gid,None,model,3,False)
+            launch_worker(path,key)
+        st.caption('Явцыг Analyze дээр, үр дүнг Analytics дээр харна.')
         st.write(game['team']+' vs '+game['opponent']);st.write(game)
         from basket3x3.scoreboard import POLAND_LAYOUT,validate_layout
         with st.expander('Configure broadcast scoreboard'):
@@ -45,6 +60,13 @@ def main(db,path):
                 st.rerun()
         st.dataframe([{'Generation':r['id'],'Status':r['status'],'Created':r['created']} for r in rows],hide_index=True)
         return
+    if page=='Analytics':
+        # Prefer the newest finalized full-match report over a later short experiment.
+        finalized={r[0] for r in db.execute("select run from evidence join runs on runs.id=evidence.run where match_id=? and stage='frozen'",(gid,))}
+        def full_report(r):
+            cfg=json.loads(r['config'])
+            return r['id'] in finalized and cfg['interval']==[0,float(cfg['stream']['duration'])]
+        rows.sort(key=full_report,reverse=True)
     run=st.selectbox('Analysis generation',[r['id'] for r in rows]) if rows else None
     row=next((r for r in rows if r['id']==run),None)
     if page=='Analyze':
@@ -59,15 +81,12 @@ def main(db,path):
             new=st.checkbox('Start a new generation')
             subset=st.checkbox('Analyze selected original interval')
             interval=(st.number_input('Start (s)',min_value=0.),st.number_input('End (s)',min_value=0.,value=16.)) if subset else None
-        launch=st.button('Run Full Analysis' if not subset else 'Run interval analysis',type='primary')
+        launch=st.button('Run Full Analysis & Build Report' if not subset else 'Run interval analysis',type='primary')
         resume=row and st.button('Resume or retry generation',disabled=row['status'] in ('complete','cancelled'))
         if launch or resume:
             key=start(db,gid,interval,model,budget,new) if launch else run
-            logdir=Path('outputs/autonomous');logdir.mkdir(parents=True,exist_ok=True)
-            with (logdir/(key+'.log')).open('a') as log:
-                subprocess.Popen([sys.executable,'-m','basket3x3.cli','--db',str(path),'resume',key],
-                                 stdout=log,stderr=log,start_new_session=True)
-            st.success('Worker launched · '+key)
+            launch_worker(path,key)
+        st.caption('Үр дүн хадгалагдах тусам Analytics дээр шинэчлэгдэнэ.')
         if row:
             for action,state in [('Pause','paused'),('Cancel','cancelled')]:
                 if st.button(action,disabled=row['status'] in ('cancelled','complete')):
@@ -129,21 +148,87 @@ def main(db,path):
                 st.success('Targeted generation · '+key)
         for f in records(db,run,'frozen'):st.write('Reconstructed candidate possessions',f['possessions'])
     elif page=='Analytics':
-        counted=[e['accepted_fields'] for e in accepted if e['accepted_fields']['team']==game['team']]
-        st.metric('Accepted selected-team attempts',len(counted))
-        st.metric('Unresolved event candidates',sum(e['status']=='unresolved' for e in events))
-        if counted:st.dataframe(counted,hide_index=True)
-        st.caption('Shooting efficiency requires a measured denominator including misses. Whole-match detection accuracy is unmeasured.')
+        import pandas as pd
         from basket3x3.scoreboard import scoring_candidates
-        samples=[sample for block in records(db,run,'scoreboard') for sample in block['samples']]
-        if samples:
-            st.subheader('Scoreboard observations')
-            for side,field in [(game['team'],'team_score'),(game['opponent'],'opponent_score')]:
-                seen=sum(sample['fields'].get(field,{}).get('value') is not None for sample in samples)
-                changes=scoring_candidates(samples,field)
-                st.write(f'{side} · {seen} readable scores / {len(samples)} samples')
-                if changes:st.dataframe(changes,hide_index=True)
-        else:st.info('No scoreboard samples for this generation.')
+        cfg=json.loads(row['config'])
+        left,right=cfg['interval']
+        samples=sorted((sample for block in records(db,run,'scoreboard') for sample in block['samples']),key=lambda s:s['video_s'])
+        st.header('Тоглолтын шинжилгээ')
+        st.caption(f"Эх бичлэг {left:.1f}–{right:.1f} сек · {cfg['model']} · {row['status']}")
+        from basket3x3.attack_video import attacks
+        if attacks(cfg):
+            from basket3x3.spatial_ui import movement_review,spatial_review
+            st.subheader('Монголын довтолгооны tracking бичлэг')
+            spatial_review(db,run,cfg,left)
+            movement_review(cfg)
+        else:
+            blocks=records(db,run,'objects')
+            tracking=[]
+            for block in blocks:
+                counts={}
+                for obj in block['objects']:
+                    if obj['class']=='person' and obj.get('kit_candidate')=='team':
+                        index=obj['frame_index']
+                        counts[index]=counts.get(index,0)+1
+                tracking.extend({'Эх бичлэг (сек)':f['time_s'],'Өмсгөлөөр таньсан хүн':counts.get(f['frame_index'],0)}
+                                for f in block['frames'])
+            if tracking:
+                st.subheader('Багийн tracking хамралт')
+                st.scatter_chart(pd.DataFrame(tracking),x='Эх бичлэг (сек)',y='Өмсгөлөөр таньсан хүн')
+                st.caption('Түүвэр кадр бүрийн өмсгөлийн илрүүлэлт. Довтолгооны heatmap-д шалгасан эзэмшлийн хил ба камерын калибровк хэрэгтэй.')
+            else:
+                st.info('Энэ бичлэгийн tracking кадрууд хараахан бэлэн болоогүй.')
+        changes=[]
+        readings=[]
+        columns=st.columns(2)
+        for column,(team,field) in zip(columns,[(game['team'],'team_score'),(game['opponent'],'opponent_score')]):
+            previous=last=None
+            seen=0
+            for sample in samples:
+                value=sample['fields'].get(field,{}).get('value')
+                if value is not None:
+                    seen+=1
+                    readings.append({'Эх бичлэг (сек)':sample['video_s'],'Оноо':value,'Баг':team})
+                    if value==previous:last=value
+                previous=value
+            column.metric(team,'—' if last is None else last)
+            column.caption(f'Сүүлийн тогтвортой оноо · {seen}/{len(samples)} уншилт')
+            for change in scoring_candidates(samples,field):
+                changes.append(dict(change,team=team))
+        if readings:
+            st.subheader('Самбараас уншсан онооны явц')
+            st.scatter_chart(pd.DataFrame(readings),x='Эх бичлэг (сек)',y='Оноо',color='Баг')
+            st.caption('Цэг бүр нь OCR уншилт. Зөрүүтэй уншилтуудыг мөн харуулав. Самбар шинэчлэгдэх хугацаа шидэлтээс хоцорч болно.')
+        else:st.info('Энэ шинжилгээнд самбарын уншилт хадгалагдаагүй.')
+        if changes:
+            changes.sort(key=lambda c:c['update_seen_s'])
+            table=pd.DataFrame([{'Секунд':c['update_seen_s'],'Баг':c['team'],'Өмнө':c['before'],'Дараа':c['after'],
+                'Тайлбар':'Оноо өссөн' if c['kind']=='scoring candidate' else 'Засвар эсвэл OCR зөрүү'} for c in changes])
+            st.download_button('Онооны өөрчлөлт татах (CSV)',table.to_csv(index=False).encode('utf-8-sig'),file_name=f'{gid}-{run}-scoreboard.csv')
+            c=st.selectbox('Бичлэгээр шалгах самбарын өөрчлөлт',changes,format_func=lambda v:f"{v['update_seen_s']:.1f} сек · {v['team']} · {v['before']} → {v['after']}",key='score-'+run)
+            t=c['update_seen_s']
+            if Path(cfg['registration']['video_path']).is_file():
+                with st.spinner('Эх бичлэгийн хэсгийг бэлдэж байна…'):
+                    clip=review_clip(cfg['registration']['video_path'],max(0,t-8),min(float(cfg['stream']['duration']),t+3),cache_dir='outputs/autonomous/clips')
+                st.video(str(clip))
+            else:st.info('Эх видео энэ компьютер дээр олдсонгүй.')
+        from basket3x3.shot_chart_ui import shot_review
+        shot_review(cfg,accepted)
+        st.subheader('Үйл явдлын баталгаажуулалт')
+        st.write(f"Сонгосон багийн баталгаажсан оролдлого: {sum(e['accepted_fields']['team']==game['team'] for e in accepted)} · Шийдэгдээгүй санал (хоёр баг): {sum(e['status']=='unresolved' for e in events)}")
+        st.caption('Алдсан шидэлт болон нийт эзэмшлийн бүрэн бүртгэл хараахан хэмжигдээгүй. Шидэлтийн хувь, довтолгооны үр ашгийг энэ өгөгдлөөс тайлагнах боломжгүй.')
+        if verified:
+            release_kinds=('release','free_throw_release')
+            releases=[d for d in events if (d['candidate'] or d['review'])['kind'] in release_kinds]
+            pairs=[d for d in releases if d['candidate'] and d['review']]
+            live=[d for d in pairs if d['candidate']['live']==d['review']['live']=='live'
+                  and d['candidate']['team']==d['review']['team']!='unknown']
+            with st.expander('Яагаад шидэлт баталгаажаагүй байж болох вэ?'):
+                st.write(f'Шидэлтийн санал (хоёр баг): {len(releases)}. Анхны ба давтан шалгалт хоёул илрүүлсэн: {len(pairs)}. '
+                         f'Нэг багийн тоглолтын бодит агшин гэж хоёр шалгалт хоёул тэмдэглэсэн: {len(live)}.')
+                st.caption('Одоогийн дүрэмд оноотой шидэлт батлахын тулд бөмбөг, дараагийн агшны үр дүн, самбарын тохирох өөрчлөлт бас хэрэгтэй. '
+                           'Алдсан шидэлтийг автоматаар батлах дүрэм одоогоор байхгүй.')
+        if accepted:st.dataframe([e['accepted_fields'] for e in accepted],hide_index=True)
     else:
         st.download_button('Download generation evidence',json.dumps(bundle(db,run)),file_name=run+'.json')
         st.caption('Object proposals have separate track IDs and pseudo-label status.')

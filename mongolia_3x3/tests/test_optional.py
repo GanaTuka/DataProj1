@@ -33,3 +33,27 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(meta["frames"], 20)
             self.assertEqual(meta["duration_s"], 2)
             self.assertEqual(frame_at(path, 1).shape, (120,160,3))
+
+class TeamFrameCacheTests(unittest.TestCase):
+    def test_new_team_color_or_generation_has_separate_overlay(self):
+        from basket3x3.team_frames import cache_path
+        cfg=dict(source_sha256='video',detector_sha256='weights',registration={'kit_colors':{'team':'blue'}})
+        original=cache_path('a',cfg)
+        self.assertNotEqual(original,cache_path('b',cfg))
+        cfg['registration']['kit_colors']['team']='white'
+        self.assertNotEqual(original,cache_path('a',cfg))
+
+    def test_blank_non_court_frame_cannot_produce_player_proposals(self):
+        from unittest.mock import Mock
+        import numpy as np
+        from basket3x3.team_frames import detect
+        model=Mock()
+        self.assertEqual(detect(model,np.zeros((180,320,3),dtype=np.uint8),'blue'),[])
+        model.predict.assert_not_called()
+
+    def test_attack_clips_require_matching_source_and_interval(self):
+        import json
+        from basket3x3.attack_video import MANIFEST, attacks
+        source = json.loads(MANIFEST.read_text())['source_sha256']
+        self.assertEqual(attacks({'source_sha256': source, 'interval': [140,150]}), [(144,147.5)])
+        self.assertEqual(attacks({'source_sha256': 'other', 'interval': [0,2000]}), [])

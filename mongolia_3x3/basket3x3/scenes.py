@@ -39,10 +39,22 @@ def camera_segments(windows):
     return segments
 
 
+def court_cues(image):
+    import cv2
+    import numpy as np
+    rgb=cv2.resize(image,(320,180),interpolation=cv2.INTER_AREA)
+    hsv=cv2.cvtColor(rgb,cv2.COLOR_BGR2HSV)[90:165,24:296]
+    floor=cv2.inRange(hsv,(0,0,70),(179,55,225))
+    lines=cv2.Canny(hsv[:,:,2],65,155)
+    painted=cv2.HoughLinesP(lines,1,np.pi/180,24,minLineLength=32,maxLineGap=4)
+    diagonal=any(abs(y2-y1)>4 and abs(x2-x1)>12 for x1,y1,x2,y2 in
+                 (() if painted is None else painted[:,0]))
+    return float(np.mean(floor>0)),diagonal
+
+
 def court_proposals(path, segments):
     """Experimental wide-view cue for neutral courts with visible painted lines."""
     import cv2
-    import numpy as np
     cap=cv2.VideoCapture(str(path))
     if not cap.isOpened():raise ValueError('Original video unavailable')
     proposals=[]
@@ -54,15 +66,9 @@ def court_proposals(path, segments):
                 cap.set(cv2.CAP_PROP_POS_MSEC,1000*(a+(b-a)*frac))
                 ok,image=cap.read()
                 if not ok:continue
-                rgb=cv2.resize(image,(320,180),interpolation=cv2.INTER_AREA)
-                hsv=cv2.cvtColor(rgb,cv2.COLOR_BGR2HSV)[90:165,24:296]
-                floor=cv2.inRange(hsv,(0,0,70),(179,55,225))
-                lines=cv2.Canny(hsv[:,:,2],65,155)
-                painted=cv2.HoughLinesP(lines,1,np.pi/180,24,minLineLength=32,maxLineGap=4)
-                diagonal=any(abs(y2-y1)>4 and abs(x2-x1)>12 for x1,y1,x2,y2 in
-                             (() if painted is None else painted[:,0]))
+                neutral,diagonal=court_cues(image)
                 votes.append(dict(sample_s=cap.get(cv2.CAP_PROP_POS_MSEC)/1000,
-                                  neutral_fraction=round(float(np.mean(floor>0)),3),diagonal_line=diagonal))
+                                  neutral_fraction=round(neutral,3),diagonal_line=diagonal))
             positive=sum(v['neutral_fraction']>=.46 and v['diagonal_line'] for v in votes)
             proposals.append(dict(start_s=a,end_s=b,scene='court view candidate' if positive>=2 else 'unknown',
                                   team_control='unknown',live_status='unknown',samples=votes))

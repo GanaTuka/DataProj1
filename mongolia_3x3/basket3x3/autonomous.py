@@ -25,7 +25,7 @@ def start(db,gid,interval=None,model='qwen3-vl:2b-instruct',budget=3,new=False):
     stream=probe(path);duration=float(stream['duration'])
     a,b=map(float,interval or (0,duration))
     if not 0<=a<b<=duration or type(budget)!=int or not 0<=budget<=3:raise ValueError('Invalid interval or retry budget (0–3)')
-    cfg=dict(version='autonomous_v2_1.0',visual_protocol=4,source_sha256=file_hash(path),stream=stream,interval=[a,b],model=model,
+    cfg=dict(version='autonomous_v2_1.0',visual_protocol=5,source_sha256=file_hash(path),stream=stream,interval=[a,b],model=model,
              budget=budget,registration=game,global_fps=2,detector_period_s=2,scoreboard_period_s=2,
              detector_sha256=file_hash('yolo11n.pt') if Path('yolo11n.pt').is_file() else None,
              layout=game.get('scoreboard_layout',POLAND_LAYOUT if gid=='MGL_VS_POL_WOMEN_2025_SEMIFINAL' else {}))
@@ -145,7 +145,7 @@ def run_analysis(db,run,stop_after=None):
             for left,right in zip(edges,edges[1:]):
                 for x,y in chunks(left,right,8):
                     def observation(role,lo=x,hi=y,count=9,phase=.25):
-                        obs=observe(cfg['model'],game,frames(cap,lo,hi,count,phase),role)
+                        obs=observe(cfg['model'],game,frames(cap,lo,hi,count,phase),role,protocol=cfg.get('visual_protocol',4))
                         return dict(obs,interval=[lo,hi],digest=engine['digest'])
                     checkpoint(db,run,'primary',x,lambda:observation('initial observations'))
                     checkpoint(db,run,'reviewer',x,lambda:observation('independent search for visible events',phase=.75))
@@ -165,6 +165,10 @@ def run_analysis(db,run,stop_after=None):
                         for key,t in targets:
                             for n in range(cfg['budget']):
                                 lo=max(a,t-1-n*.5);hi=min(b,t+1+n*.5)
+                                if cfg.get('visual_protocol',4)>=5 and key!='invalid':
+                                    event=decisions[int(key)]['candidate'] or decisions[int(key)]['review']
+                                    if event['kind'] in ('release','free_throw_release'):
+                                        lo=max(a,t-3-n);hi=min(b,t+6+n)
                                 if lo>=hi:continue
                                 unit=f'{x}/{key}/{n}'
                                 def focused():
@@ -174,7 +178,7 @@ def run_analysis(db,run,stop_after=None):
                                     ordered={f['frame_index']:(f,img) for f,img in nearby}
                                     if len(ordered)<2:raise ValueError('Insufficient distinct frames for motion reanalysis')
                                     packet=[ordered[k] for k in sorted(ordered)]
-                                    response=observe(cfg['model'],game,packet,'verify release, outcome and live status')
+                                    response=observe(cfg['model'],game,packet,'verify release, outcome and live status',protocol=cfg.get('visual_protocol',4))
                                     return dict(response,interval=[lo,hi],digest=engine['digest'],disputed_time_s=t)
                                 targeted=checkpoint(db,run,'targeted',unit,focused)
                                 if key!='invalid':

@@ -2,6 +2,7 @@
 import base64
 import json
 import hashlib
+import re
 import urllib.error
 import urllib.request
 import cv2
@@ -66,7 +67,7 @@ def frames(cap,start,end,count,phase=.25):
     return list(iter_frames(cap,start,end,count,phase))
 
 
-def observe(model,game,samples,role):
+def observe(model,game,samples,role,protocol=4):
     tiles=[]
     for i,(_,img) in enumerate(samples,1):
         tile=cv2.resize(img,(320,180))
@@ -83,24 +84,70 @@ def observe(model,game,samples,role):
         "A result needs a later visible rim or rebound observation. outcome_frame=0, value=0 and unknown mean insufficient evidence. "
         "Free throw requires visible foul-line setup. Never infer team from possession order. Return an empty events list for no clear event. "
         f"Task: {role}. Return JSON.")
+    limit=500
+    if protocol>=5:
+        limit=1536
+        prompt+=(" Use one short sentence per note. Describe only visible ball movement. "
+                 "Classify live when the sequence visibly shows continuous game action, replay when "
+                 "replay graphics or a repeated action supports it, otherwise unknown. "
+                 "For a release cite the panel where the ball leaves the hand. For a made shot cite "
+                 "a later panel showing passage through the rim. Use missed only with a visible miss. "
+                 "Do not label a rebound from a stationary player's pose.")
     data=api('chat',dict(model=model,messages=[dict(role='user',content=prompt,images=[base64.b64encode(jpeg).decode()])],
-                         stream=False,**({'think':False} if 'qwen3' in model else {}),format=SCHEMA,options=dict(temperature=0,num_predict=500)),timeout=300)
+                         stream=False,**({'think':False} if 'qwen3' in model else {}),format=SCHEMA,options=dict(temperature=0,num_predict=limit)),timeout=300)
     raw=data['message']['content']
-    meta=dict(raw=raw,done_reason=data.get('done_reason'),prompt=prompt,encoding='chronological JPEG contact sheet',opencv=cv2.__version__,
+    meta=dict(raw=raw,output_limit=limit,done_reason=data.get('done_reason'),prompt=prompt,encoding='chronological JPEG contact sheet',opencv=cv2.__version__,
               sheet_sha256=hashlib.sha256(jpeg.tobytes()).hexdigest(),schema=SCHEMA,frames=[f for f,_ in samples],model=data['model'],role=role,
               input_tokens=data.get('prompt_eval_count'),output_tokens=data.get('eval_count'),duration_ns=data.get('total_duration'))
-    try:meta.update(parse_packet(raw,meta['frames']))
+    try:meta.update(parse_packet(raw,meta['frames'],truncated=protocol>=5 and data.get('done_reason')=='length'))
     except (ValueError,KeyError,TypeError) as exc:meta['error']=str(exc)
+    if protocol>=5 and meta.get('events'):
+        flag_repeated_releases(meta)
     return meta
 
 
-def parse_packet(raw, frames):
-    response = json.loads(raw)
+def flag_repeated_releases(packet):
+    groups = {}
+    for event in packet['events']:
+        if event['kind'] in ('release','free_throw_release'):
+            key = (event['kind'],event['team'],' '.join(event['note'].casefold().split()))
+            groups.setdefault(key,[]).append(event)
+    disputed = [event for group in groups.values() if len(group)>1 for event in group]
+    if disputed:
+        packet['ambiguous_releases'] = disputed
+        packet['events'] = [event for event in packet['events'] if event not in disputed]
+        packet['error'] = (packet.get('error','')+' Repeated release descriptions; distinct attempts unestablished').strip()
+
+
+def parse_packet(raw, frames, *, truncated=False):
+    errors = []
+    try:
+        response = json.loads(raw)
+    except json.JSONDecodeError:
+        start = re.match(r'^\s*\{\s*"events"\s*:\s*\[\s*', raw)
+        if not truncated or not start:
+            raise
+        # Recover only whole leading array elements; never repair an unfinished event.
+        decoder = json.JSONDecoder()
+        tail = raw[start.end():].lstrip()
+        complete = []
+        while tail and len(complete) <= 12:
+            try:
+                item, end = decoder.raw_decode(tail)
+            except json.JSONDecodeError:
+                break
+            complete.append(item)
+            tail = tail[end:].lstrip()
+            if not tail.startswith(','):
+                break
+            tail = tail[1:].lstrip()
+        response = {'events': complete}
+        errors.append('Output limit reached; remaining observations unavailable')
     if not isinstance(response, dict) or not isinstance(response.get('events'), list):
         raise ValueError('Expected a JSON object containing an events array')
     if len(response['events']) > 12:
         raise ValueError('Invalid event list')
-    events, errors = [], []
+    events = []
     for index, item in enumerate(response['events']):
         try:
             events.extend(validate({'events': [item]}, frames))

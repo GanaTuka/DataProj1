@@ -1,0 +1,338 @@
+{
+  "source_sha256": "fc10a099486b5b842ebcff9109ca6d19cafd05d1360be38dc3079430799575f1",
+  "attempts": [
+    {
+      "id": "film-08775",
+      "start": 87.75,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "points": 1,
+      "score_before": 0,
+      "score_after": 1,
+      "evidence_start": 86,
+      "evidence_end": 92,
+      "note": "Blue finishes in traffic at the basket. The next recorded play begins after the attempt; the release and parent link need review.",
+      "court_xy": [
+        7.1,
+        2.3
+      ],
+      "position_frame_s": 87.33,
+      "position_note": "#10 цагирагт ойр хөөрөхийн өмнөх хөлийн байрлал."
+    },
+    {
+      "id": "film-score-1",
+      "start": 143,
+      "end": 151,
+      "zone": "outside",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 2,
+      "score_before": 1,
+      "score_after": 3,
+      "evidence_start": 143,
+      "evidence_end": 151,
+      "note": "Blue scores from outside the arc. Both the venue board and the lower third move from 1 to 3.",
+      "court_xy": [
+        13.1,
+        6.2
+      ],
+      "position_frame_s": 144.55,
+      "position_note": "Камерын баруун талын жигүүрт хамгаалагч ойртож байхад цэнхэр тоглогч хөөрсөн."
+    },
+    {
+      "id": "film-18075",
+      "start": 180.75,
+      "zone": "free_throw",
+      "type": "free_throw",
+      "result": "missed",
+      "source": "Independent film review",
+      "court_xy": [
+        7.5,
+        5.8
+      ],
+      "position_frame_s": 180.5,
+      "position_method": "free_throw_line"
+    },
+    {
+      "id": "reported-19150",
+      "start": 191.5,
+      "end": 195,
+      "zone": "free_throw",
+      "type": "free_throw",
+      "result": "missed",
+      "source": "User-reported interval",
+      "court_xy": [
+        7.5,
+        5.8
+      ],
+      "position_frame_s": 192.86,
+      "position_method": "free_throw_line"
+    },
+    {
+      "id": "reported-21000",
+      "start": 210,
+      "end": 213.75,
+      "zone": "near",
+      "type": "layup",
+      "result": "made",
+      "source": "User-reported interval",
+      "points": 1,
+      "score_before": 3,
+      "score_after": 4,
+      "evidence_start": 209,
+      "evidence_end": 217,
+      "note": "Blue drives in and finishes close to the rim. Mongolia advances from 3 to 4.",
+      "court_xy": [
+        4.9,
+        4.6
+      ],
+      "position_frame_s": 211.35
+    },
+    {
+      "id": "film-285125",
+      "start": 285.125,
+      "zone": "near",
+      "type": "layup",
+      "result": "made",
+      "source": "Independent film review",
+      "points": 1,
+      "score_before": 4,
+      "score_after": 5,
+      "evidence_start": 282,
+      "evidence_end": 291,
+      "note": "Blue attacks the basket before the score rises to 5. The stored 291.25 s attempt follows the score update; check its team and release.",
+      "court_xy": [
+        9.9,
+        3.6
+      ],
+      "position_frame_s": 284.8
+    },
+    {
+      "id": "film-score-5",
+      "start": 299,
+      "end": 307,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 5,
+      "score_after": 6,
+      "evidence_start": 299,
+      "evidence_end": 307,
+      "note": "Blue finishes near the basket and white takes the ball underneath. Mongolia advances from 5 to 6.",
+      "court_xy": [
+        9.5,
+        3.2
+      ],
+      "position_frame_s": 301.58,
+      "position_note": "Цэнхэр #5 цагираг руу баруун талаас орж хөөрөхийн өмнөх байрлал."
+    },
+    {
+      "id": "film-score-6",
+      "start": 310,
+      "end": 319,
+      "zone": "outside",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 2,
+      "score_before": 6,
+      "score_after": 8,
+      "evidence_start": 310,
+      "evidence_end": 319,
+      "note": "Blue scores two after the scramble. The existing layup label conflicts with the two-point score.",
+      "position_issue": "312.85–313.33 сек · зүүн булан орчим. Харагдсан хөлийн байрлал, шугамын проекц болон хоёр онооны бүс хоорондоо зөрсөн тул тоон координат тодорхойгүй."
+    },
+    {
+      "id": "film-score-8",
+      "start": 467,
+      "end": 476,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 8,
+      "score_after": 9,
+      "evidence_start": 467,
+      "evidence_end": 476,
+      "note": "Blue attacks near the rim. White collects underneath and the Mongolia score rises from 8 to 9.",
+      "court_xy": [
+        9.3,
+        2.2
+      ],
+      "position_frame_s": 469.9
+    },
+    {
+      "id": "film-52700",
+      "start": 527,
+      "zone": "outside",
+      "type": "pull_up",
+      "result": "made",
+      "source": "Independent film review",
+      "points": 2,
+      "score_before": 9,
+      "score_after": 11,
+      "evidence_start": 524,
+      "evidence_end": 534,
+      "note": "Blue shoots from the right side beyond the arc. Two closely timed drafts are linked to this play; only one two-point score appears.",
+      "court_xy": [
+        8.9,
+        9.3
+      ],
+      "position_frame_s": 526.7
+    },
+    {
+      "id": "film-score-11",
+      "start": 558,
+      "end": 567,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 11,
+      "score_after": 12,
+      "evidence_start": 558,
+      "evidence_end": 567,
+      "note": "Blue drives through traffic and finishes near the rim. The camera cuts to blue #13 after the play.",
+      "position_frame_s": 561.6,
+      "court_xy": [
+        7.6,
+        0.7
+      ],
+      "position_method": "manual_camera_estimate",
+      "position_note": "Цагираг доорх ойролцоо байрлал. Хөл хэсэгчлэн халхлагдсан тул байрлалыг өмнөх алхам болон будган талбайн шугамаар ойролцоолсон."
+    },
+    {
+      "id": "film-score-12",
+      "start": 602,
+      "end": 611,
+      "zone": "inside",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 12,
+      "score_after": 13,
+      "evidence_start": 602,
+      "evidence_end": 611,
+      "note": "Blue attacks into the lane. The broadcast shows Mongolia going from 12 to 13; this stretch has no earlier possession draft.",
+      "court_xy": [
+        9.6,
+        3.9
+      ],
+      "position_frame_s": 605.9
+    },
+    {
+      "id": "film-score-13",
+      "start": 809,
+      "end": 818,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 13,
+      "score_after": 14,
+      "evidence_start": 809,
+      "evidence_end": 818,
+      "note": "A defender falls on the wing and blue attacks the lane. Mongolia gains one point; the existing catch-and-shoot label needs review.",
+      "position_frame_s": 813.3,
+      "court_xy": [
+        7.5,
+        0.4
+      ],
+      "position_method": "manual_camera_estimate",
+      "position_note": "Суурь шугамын ойролцоох төгсгөл. Тулалтын цэгийг шидэгчийн харагдах хөл ба будган талбайн шугамаар ойролцоолсон."
+    },
+    {
+      "id": "film-score-14",
+      "start": 862,
+      "end": 871,
+      "zone": "near",
+      "type": "unknown",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 14,
+      "score_after": 15,
+      "evidence_start": 862,
+      "evidence_end": 871,
+      "note": "Blue finishes near the rim with white defenders in the paint. The Mongolia score rises by one.",
+      "court_xy": [
+        6.4,
+        3.2
+      ],
+      "position_frame_s": 865.8
+    },
+    {
+      "id": "film-score-15",
+      "start": 980,
+      "end": 991,
+      "zone": "free_throw",
+      "type": "free_throw",
+      "result": "made",
+      "source": "Independent film review",
+      "time_kind": "evidence_interval",
+      "points": 1,
+      "score_before": 15,
+      "score_after": 16,
+      "evidence_start": 980,
+      "evidence_end": 991,
+      "note": "Blue #5 releases a free throw. The camera cuts to the crowd and the scoreboard advances from 15 to 16.",
+      "court_xy": [
+        7.5,
+        5.8
+      ],
+      "position_frame_s": 983.89,
+      "position_method": "free_throw_line"
+    },
+    {
+      "id": "film-171550",
+      "start": 1715.5,
+      "zone": "outside",
+      "type": "unknown",
+      "result": "missed",
+      "source": "Independent film review",
+      "court_xy": [
+        7.9,
+        9.0
+      ],
+      "position_frame_s": 1715.25
+    },
+    {
+      "id": "film-173800",
+      "start": 1738,
+      "zone": "outside",
+      "type": "catch_and_shoot",
+      "result": "made",
+      "source": "Independent film review",
+      "points": 2,
+      "score_before": 16,
+      "score_after": 18,
+      "evidence_start": 1734,
+      "evidence_end": 1743,
+      "note": "Blue #5 jumps from beyond the arc at approximately 1738 s. The venue board changes to 17–18. The final-score graphic confirms the result.",
+      "position_frame_s": 1737.64,
+      "court_xy": [
+        1.8,
+        10.3
+      ],
+      "position_method": "manual_camera_estimate",
+      "position_note": "Нэмэлт цагийн шийдвэрлэх шидэлт. #5 хөөрөхөөс өмнө хоёр хөл нь нумын гадна харагдана. Тухайн кадрын будган талбайн буланг гараар тааруулсан."
+    }
+  ]
+}

@@ -9,7 +9,7 @@ from basket3x3.generation import connect,register,bundle
 from basket3x3.migrate import migrate
 from basket3x3.autonomous import checkpoint,decide
 from basket3x3.verification import resolve
-from basket3x3.vision_provider import validate, parse_packet
+from basket3x3.vision_provider import validate, parse_packet, flag_repeated_releases
 
 
 def event(**changes):
@@ -18,6 +18,21 @@ def event(**changes):
 
 
 class AutonomousTests(unittest.TestCase):
+    def test_identical_release_description_cannot_establish_separate_attempts(self):
+        packet={'events':[event(),event(frame=2),event(note='Another shooter gathers after an offensive rebound')]}
+        flag_repeated_releases(packet)
+        self.assertEqual(len(packet['events']),1)
+        self.assertEqual(len(packet['ambiguous_releases']),2)
+
+    def test_truncated_packet_recovers_only_complete_valid_events(self):
+        frames=[dict(frame_index=10,time_s=1),dict(frame_index=20,time_s=2)]
+        raw='{"events":['+json.dumps(event())+',{"kind":"release"'
+        packet=parse_packet(raw,frames,truncated=True)
+        self.assertEqual([e['time_s'] for e in packet['events']],[1])
+        self.assertIn('limit',packet['error'])
+        with self.assertRaises(json.JSONDecodeError):
+            parse_packet(raw,frames)
+
     def test_clean_migration_and_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);old=root/'v2';new=root/'active';s=sqlite3.connect(old)
