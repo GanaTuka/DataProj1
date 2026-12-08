@@ -9,6 +9,7 @@ from basket3x3.generation import DB,bundle,connect,records,register
 from basket3x3.autonomous import start
 from basket3x3.video import review_clip,inspect_video
 from basket3x3.vision_provider import model_info
+from basket3x3.workspace_ui import page_header,progress_stage,state
 
 st.set_page_config(page_title='Mongolia 3×3 · Match analysis',layout='wide')
 
@@ -22,34 +23,80 @@ def launch_worker(path, key):
     st.success('Шинжилгээ эхэлсэн · '+key)
 
 
+def show_movement(db,run,cfg,left,accepted):
+    import pandas as pd
+    from basket3x3.coaching_ui import coaching_review
+    coaching_review(cfg,accepted,db,run)
+    from basket3x3.attack_video import attacks
+    if attacks(cfg):
+        from basket3x3.spatial_ui import movement_review,spatial_review
+        st.subheader('Монголын довтолгооны tracking бичлэг')
+        spatial_review(db,run,cfg,left)
+        movement_review(cfg)
+    else:
+        blocks=records(db,run,'objects')
+        tracking=[]
+        for block in blocks:
+            counts={}
+            for obj in block['objects']:
+                if obj['class']=='person' and obj.get('kit_candidate')=='team':
+                    index=obj['frame_index']
+                    counts[index]=counts.get(index,0)+1
+            tracking.extend({'Эх бичлэг (сек)':f['time_s'],'Өмсгөлөөр таньсан хүн':counts.get(f['frame_index'],0)}
+                            for f in block['frames'])
+        if tracking:
+            st.subheader('Багийн tracking хамралт')
+            st.scatter_chart(pd.DataFrame(tracking),x='Эх бичлэг (сек)',y='Өмсгөлөөр таньсан хүн')
+            st.caption('Түүвэр кадр бүрийн өмсгөлийн илрүүлэлт. Довтолгооны heatmap-д шалгасан эзэмшлийн хил ба камерын калибровк хэрэгтэй.')
+        else:
+            st.info('Энэ бичлэгийн tracking кадрууд хараахан бэлэн болоогүй.')
+
 def main(db,path):
     st.sidebar.title('Mongolia 3×3')
+    st.sidebar.caption('Basketball video analysis')
     page=st.sidebar.radio('Workspace',['Matches','Analyze','Results','Analytics','Dataset'],key='workspace')
     matches={r[0]:json.loads(r[1]) for r in db.execute('select id,metadata from matches')}
     if page=='Matches':
-        with st.expander('Register original match',expanded=not matches):
+        with st.expander('Add Match',expanded=not matches):
             with st.form('register'):
-                gid=st.text_input('Match ID');title=st.text_input('Title');video=st.text_input('Original video path')
+                gid=st.text_input('Match ID');title=st.text_input('Title');video=st.text_input('Original video path',help='Path to the original MP4 on the computer running this dashboard.')
                 team=st.text_input('Selected team','Mongolia Women');opponent=st.text_input('Opponent')
                 colors=[None,'blue','white','red','green','yellow'];home=st.selectbox('Team jersey',colors)
                 away=st.selectbox('Opponent jersey',colors);roster=st.text_area('Roster (one name per line)')
                 if st.form_submit_button('Register'):
+                    if not all(value.strip() for value in (gid,title,video,team,opponent)):
+                        st.error('Enter a match ID, title, source path and both teams.')
+                        return
+                    if gid in matches:
+                        st.error('A match already uses this ID. Choose a unique ID.')
+                        return
                     meta=inspect_video(video)
                     register(db,dict(id=gid,title=title,video_path=meta['path'],team=team,opponent=opponent,
                                  kit_colors=dict(team=home,opponent=away),roster=roster.splitlines()))
                     st.rerun()
     if not matches:st.info('Register a match to start analysis.');return
     gid=st.sidebar.selectbox('Match',list(matches),format_func=lambda k:matches[k]['title'])
-    game=matches[gid];st.title(game['title'])
+    game=matches[gid]
     rows=db.execute('select * from runs where match_id=? order by rowid desc',(gid,)).fetchall()
     if page=='Matches':
+        page_header('Matches',game,rows[0] if rows else None)
+        library=[]
+        for match_id,match in matches.items():
+            latest=db.execute('select status,created from runs where match_id=? order by rowid desc limit 1',(match_id,)).fetchone()
+            completed=db.execute("select created from runs where match_id=? and status='complete' order by rowid desc limit 1",(match_id,)).fetchone()
+            library.append({'Match':match['title'],'Team':match['team'],'Opponent':match['opponent'],
+                            'Source video':'Available' if Path(match['video_path']).is_file() else 'Missing',
+                            'Latest status':state(latest['status']) if latest else 'No analysis',
+                            'Latest completed':completed['created'] if completed else '—'})
+        st.dataframe(library,hide_index=True,width='stretch')
         if st.button('Бүтэн шинжилгээ эхлүүлэх · Run Full Analysis & Build Report',type='primary',key='match-run-full'):
             model=os.environ.get('BASKET3X3_MODEL','qwen3-vl:2b-instruct')
             model_info(model)
             key=start(db,gid,None,model,3,False)
             launch_worker(path,key)
         st.caption('Явцыг Analyze дээр, үр дүнг Analytics дээр харна.')
-        st.write(game['team']+' vs '+game['opponent']);st.write(game)
+        with st.expander('Match metadata'):
+            st.json(game)
         from basket3x3.scoreboard import POLAND_LAYOUT,validate_layout
         with st.expander('Configure broadcast scoreboard'):
             layout=game.get('scoreboard_layout',POLAND_LAYOUT if gid=='MGL_VS_POL_WOMEN_2025_SEMIFINAL' else {})
@@ -67,44 +114,51 @@ def main(db,path):
             cfg=json.loads(r['config'])
             return r['id'] in finalized and cfg['interval']==[0,float(cfg['stream']['duration'])]
         rows.sort(key=full_report,reverse=True)
-    run=st.selectbox('Analysis generation',[r['id'] for r in rows]) if rows else None
+    run=st.sidebar.selectbox('Analysis generation',[r['id'] for r in rows],
+                             format_func=lambda key:f'{key[:10]} · {state(next(r["status"] for r in rows if r["id"]==key))}') if rows else None
     row=next((r for r in rows if r['id']==run),None)
+    page_header(page,game,row)
     if page=='Analyze':
         model=st.text_input('Local vision model',os.environ.get('BASKET3X3_MODEL','qwen3-vl:2b-instruct'))
-        try:st.caption('Vision model available · '+model_info(model)['digest'][:12])
-        except ValueError as exc:st.warning(str(exc))
-        from basket3x3.hardware import preflight
-        with st.expander('Local processing capabilities'):
+        try:
+            digest=model_info(model)['digest'][:12]
+        except ValueError as exc:
+            digest=None
+            st.warning(str(exc))
+        with st.expander('Technical diagnostics'):
+            from basket3x3.hardware import preflight
+            if digest:st.caption('Model digest '+digest)
             st.json(preflight())
         with st.expander('Analysis settings'):
             budget=st.number_input('Maximum targeted passes per disputed event',0,3,3)
             new=st.checkbox('Start a new generation')
             subset=st.checkbox('Analyze selected original interval')
             interval=(st.number_input('Start (s)',min_value=0.),st.number_input('End (s)',min_value=0.,value=16.)) if subset else None
-        launch=st.button('Run Full Analysis & Build Report' if not subset else 'Run interval analysis',type='primary')
+        launch=st.button('Run Full Analysis' if not subset else 'Run interval analysis',type='primary')
         resume=row and st.button('Resume or retry generation',disabled=row['status'] in ('complete','cancelled'))
         if launch or resume:
             key=start(db,gid,interval,model,budget,new) if launch else run
             launch_worker(path,key)
         st.caption('Үр дүн хадгалагдах тусам Analytics дээр шинэчлэгдэнэ.')
         if row:
-            for action,state in [('Pause','paused'),('Cancel','cancelled')]:
+            for action,new_status in [('Pause','paused'),('Cancel','cancelled')]:
                 if st.button(action,disabled=row['status'] in ('cancelled','complete')):
-                    with db:db.execute('update runs set status=? where id=?',(state,run))
+                    with db:db.execute('update runs set status=? where id=?',(new_status,run))
                     st.rerun()
             st.button('Refresh progress')
             from basket3x3.summary import summary
             totals=summary(db,run)
-            st.caption(f"Local model responses · {totals['model_calls']} returned · {totals['invalid_passes']} with validation issues · {totals['failed_model_calls']} failed operations")
-            st.caption(f"Reported tokens · {totals['input_tokens']} input · {totals['output_tokens']} output")
+            with st.expander('Model usage and saved checkpoints'):
+                st.caption(f"Local model responses · {totals['model_calls']} returned · {totals['invalid_passes']} with validation issues · {totals['failed_model_calls']} failed operations")
+                st.caption(f"Reported tokens · {totals['input_tokens']} input · {totals['output_tokens']} output")
             extent=totals['interval'][1]-totals['interval'][0]
-            for stage in ('scenes','objects','scoreboard','primary','reviewer'):
+            st.subheader('Processing pipeline')
+            st.caption(f'Video preparation · source fingerprint recorded · {extent:.1f} seconds selected')
+            for stage,label in [('scenes','Camera analysis'),('objects','Object detection'),
+                                ('scoreboard','Scoreboard reading'),('primary','Model observations'),
+                                ('reviewer','Automated review')]:
                 metrics=totals['stages'].get(stage,{})
-                covered=metrics.get('covered_s',0)
-                st.progress(min(1.,covered/extent),text=f'{stage.title()} · {covered:.1f}/{extent:.1f} source seconds')
-                if 0<covered<extent and metrics['elapsed_s']>0 and metrics['checkpoints']>=5:
-                    st.caption(f"Estimated remaining stage time at measured throughput · {(extent-covered)*metrics['elapsed_s']/covered/60:.1f} min")
-
+                progress_stage(label,metrics.get('covered_s',0),extent,row['status'],'source seconds')
             stages=totals['stages']
             reviewer=stages.get('reviewer',{})
             if reviewer.get('covered_s',0)>=extent-0.000001 and reviewer.get('checkpoints'):
@@ -114,8 +168,11 @@ def main(db,path):
                 st.progress(min(1.,finished/planned),text=f'Final event review · {finished} of {planned} intervals')
                 st.caption(f'{checks} targeted checks saved. An interval can require several checks before its review is complete.')
 
-            st.write(row['status']);st.caption(row['issue'] or '')
-            st.dataframe([dict(r) for r in db.execute('select stage,count(*) as checkpoints,round(sum(elapsed),1) as seconds from evidence where run=? group by stage',(run,))],hide_index=True)
+            has_results=db.execute("select 1 from evidence where run=? and stage='frozen'",(run,)).fetchone()
+            st.caption('Final results · '+('Saved' if has_results else 'Pending'))
+            if row['issue']:st.warning(row['issue'])
+            with st.expander('Checkpoint details'):
+                st.dataframe([dict(r) for r in db.execute('select stage,count(*) as checkpoints,round(sum(elapsed),1) as seconds from evidence where run=? group by stage',(run,))],hide_index=True)
         return
     if not row:st.info('No autonomous analysis generation for this match.');return
     verified=records(db,run,'verified')
@@ -126,58 +183,89 @@ def main(db,path):
         if bad:
             st.warning(f'{len(bad)} intervals contain invalid model evidence; event coverage is unknown.')
             with st.expander('Unresolved source intervals'):st.dataframe(bad,hide_index=True)
-        status=st.radio('Events',['Accepted','Unresolved','Excluded','Rejected'])
+        counts={name:sum(e['status']==name.lower() for e in events) for name in ('Unresolved','Excluded','Rejected')}
+        counts['Accepted']=len(accepted)
+        st.caption(' · '.join(f'{name} {count}' for name,count in counts.items()))
+        status=st.radio('Event status',list(counts),horizontal=True,key='event-status-'+run)
         visible=accepted if status=='Accepted' else [e for e in events if e['status']==status.lower()]
-        if visible:
-            with st.expander('Filter events'):
-                for field, label in [('team','Team'),('kind','Event type'),('outcome','Outcome')]:
-                    options = sorted({(entry['candidate'] or entry['review'])[field] for entry in visible})
-                    selected = st.multiselect(label, options, key=f'{run}-{status}-{field}')
-                    if selected:
-                        visible = [entry for entry in visible if (entry['candidate'] or entry['review'])[field] in selected]
-        if not visible:st.info('No '+status.lower()+' events in the available evidence.')
+
+        def observation(entry):
+            return entry['candidate'] or entry['review']
+
+        def event_label(entry):
+            item=observation(entry)
+            return f"{item['time_s']:.2f} s · {item['kind'].replace('_',' ').capitalize()}"
+
+        filters=st.columns(3)
+        for column,(field,label) in zip(filters,[('team','Team'),('kind','Event type'),('outcome','Observed outcome')]):
+            options=sorted({observation(entry)[field] for entry in visible})
+            selected=column.multiselect(label,options,key=f'{run}-{status}-{field}',
+                                        format_func=lambda value:value.replace('_',' ').capitalize())
+            if selected:visible=[entry for entry in visible if observation(entry)[field] in selected]
+        visible=sorted(visible,key=lambda entry:observation(entry)['time_s'])
+        if not visible:
+            st.info(f'No {status.lower()} events match these filters. Select a different status or clear the filters.')
         else:
-            e=st.selectbox('Event',visible,format_func=lambda v:str((v['candidate'] or v['review'])['time_s'])+' s · '+(v['candidate'] or v['review'])['kind'])
-            t=(e['candidate'] or e['review'])['time_s'];cfg=json.loads(row['config'])
-            st.video(str(review_clip(game['video_path'],max(0,t-3),min(float(cfg['stream']['duration']),t+5),cache_dir='outputs/autonomous/clips')))
-            st.json(e)
-            if e['status']=='unresolved' and st.button('Reanalyze this interval'):
-                clipped=(max(0,t-3),min(float(cfg['stream']['duration']),t+5))
-                key=start(db,gid,clipped,cfg['model'],cfg['budget'])
-                subprocess.Popen([sys.executable,'-m','basket3x3.cli','--db',str(path),'resume',key],start_new_session=True)
-                st.success('Targeted generation · '+key)
-        for f in records(db,run,'frozen'):st.write('Reconstructed candidate possessions',f['possessions'])
+            e=st.selectbox('Event to review',visible,format_func=event_label,key=f'event-{run}-{status}')
+            item=observation(e)
+            t=item['time_s']
+            cfg=json.loads(row['config'])
+            clipped=(max(0,t-3),min(float(cfg['stream']['duration']),t+5))
+            player,detail=st.columns([3,2],gap='large')
+            with player:
+                st.subheader('Original video')
+                st.caption(f'Source {clipped[0]:.2f}–{clipped[1]:.2f} s')
+                source=cfg['registration']['video_path']
+                if Path(source).is_file():
+                    try:
+                        st.video(str(review_clip(source,*clipped,cache_dir='outputs/autonomous/clips')))
+                    except (ValueError,OSError) as exc:
+                        st.warning(str(exc))
+                else:
+                    st.info('The original video is unavailable on this computer.')
+            with detail:
+                st.subheader('Event details')
+                st.write(f'**{event_label(e)}**')
+                st.write(f"**Verification**  {state(e['status'])}")
+                fields=e.get('accepted_fields',{})
+                team=fields.get('team') or cfg['registration'].get(item['team'],item['team'])
+                st.write(f"**Team**  {team}")
+                st.write(f"**Outcome**  {fields.get('result',item['outcome']).capitalize()}")
+                if e.get('reason'):st.caption(e['reason'])
+                for role,label in [('candidate','Primary observation'),('review','Reviewer observation')]:
+                    if e.get(role) and e[role].get('note'):
+                        st.markdown(f"**{label}**")
+                        st.write(e[role]['note'])
+                if e['status']=='unresolved' and st.button('Reanalyze this interval'):
+                    key=start(db,gid,clipped,cfg['model'],cfg['budget'])
+                    launch_worker(path,key)
+                with st.expander('Raw event evidence'):
+                    st.json(e)
+            st.subheader('Event timeline')
+            timeline=[{'Source (s)':observation(v)['time_s'],'Event':observation(v)['kind'].replace('_',' '),
+                       'Outcome':observation(v)['outcome'],'Status':state(v['status'])} for v in visible]
+            st.dataframe(timeline,hide_index=True,width='stretch',height=240)
+        with st.expander('Reconstructed candidate possessions'):
+            possessions=[p for f in records(db,run,'frozen') for p in f['possessions']]
+            if possessions:st.dataframe(possessions,hide_index=True)
+            else:st.caption('No reconstructed candidate possessions are saved.')
     elif page=='Analytics':
         import pandas as pd
         from basket3x3.scoreboard import scoring_candidates
         cfg=json.loads(row['config'])
         left,right=cfg['interval']
         samples=sorted((sample for block in records(db,run,'scoreboard') for sample in block['samples']),key=lambda s:s['video_s'])
-        st.header('Тоглолтын шинжилгээ')
-        st.caption(f"Эх бичлэг {left:.1f}–{right:.1f} сек · {cfg['model']} · {row['status']}")
-        from basket3x3.attack_video import attacks
-        if attacks(cfg):
-            from basket3x3.spatial_ui import movement_review,spatial_review
-            st.subheader('Монголын довтолгооны tracking бичлэг')
-            spatial_review(db,run,cfg,left)
-            movement_review(cfg)
-        else:
-            blocks=records(db,run,'objects')
-            tracking=[]
-            for block in blocks:
-                counts={}
-                for obj in block['objects']:
-                    if obj['class']=='person' and obj.get('kit_candidate')=='team':
-                        index=obj['frame_index']
-                        counts[index]=counts.get(index,0)+1
-                tracking.extend({'Эх бичлэг (сек)':f['time_s'],'Өмсгөлөөр таньсан хүн':counts.get(f['frame_index'],0)}
-                                for f in block['frames'])
-            if tracking:
-                st.subheader('Багийн tracking хамралт')
-                st.scatter_chart(pd.DataFrame(tracking),x='Эх бичлэг (сек)',y='Өмсгөлөөр таньсан хүн')
-                st.caption('Түүвэр кадр бүрийн өмсгөлийн илрүүлэлт. Довтолгооны heatmap-д шалгасан эзэмшлийн хил ба камерын калибровк хэрэгтэй.')
-            else:
-                st.info('Энэ бичлэгийн tracking кадрууд хараахан бэлэн болоогүй.')
+        st.caption(f"Source interval {left:.1f}–{right:.1f} s")
+        section=st.radio('Analytics section',['Match overview','Shooting','Movement & coaching'],
+                         horizontal=True,key='analytics-section')
+        if section=='Shooting':
+            from basket3x3.shot_chart_ui import missed_shot_review,shot_review
+            missed_shot_review(cfg)
+            shot_review(cfg,accepted)
+            return
+        if section=='Movement & coaching':
+            show_movement(db,run,cfg,left,accepted)
+            return
         changes=[]
         readings=[]
         columns=st.columns(2)
@@ -212,8 +300,6 @@ def main(db,path):
                     clip=review_clip(cfg['registration']['video_path'],max(0,t-8),min(float(cfg['stream']['duration']),t+3),cache_dir='outputs/autonomous/clips')
                 st.video(str(clip))
             else:st.info('Эх видео энэ компьютер дээр олдсонгүй.')
-        from basket3x3.shot_chart_ui import shot_review
-        shot_review(cfg,accepted)
         st.subheader('Үйл явдлын баталгаажуулалт')
         st.write(f"Сонгосон багийн баталгаажсан оролдлого: {sum(e['accepted_fields']['team']==game['team'] for e in accepted)} · Шийдэгдээгүй санал (хоёр баг): {sum(e['status']=='unresolved' for e in events)}")
         st.caption('Алдсан шидэлт болон нийт эзэмшлийн бүрэн бүртгэл хараахан хэмжигдээгүй. Шидэлтийн хувь, довтолгооны үр ашгийг энэ өгөгдлөөс тайлагнах боломжгүй.')
@@ -230,8 +316,11 @@ def main(db,path):
                            'Алдсан шидэлтийг автоматаар батлах дүрэм одоогоор байхгүй.')
         if accepted:st.dataframe([e['accepted_fields'] for e in accepted],hide_index=True)
     else:
+        st.subheader('Analysis evidence')
+        st.write('The JSON contains generation metadata, accepted and unresolved observations, raw evidence and decisions.')
         st.download_button('Download generation evidence',json.dumps(bundle(db,run)),file_name=run+'.json')
-        st.caption('Object proposals have separate track IDs and pseudo-label status.')
+        st.subheader('Object detection proposals')
+        st.caption('YOLO export contains proposed boxes and track IDs. These are pseudo-labels. Use a shared match group for alternate broadcasts to keep them in the same split.')
         group=st.text_input('Underlying match group for all broadcast copies')
         if st.button('Export YOLO proposals',disabled=not group):
             from basket3x3.dataset import export_yolo

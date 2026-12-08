@@ -40,6 +40,35 @@ def report_attempts(cfg, accepted):
     return sorted(rows,key=lambda row:row['start'])
 
 
+def missed_shot_review(cfg):
+    path=Path('outputs/pressure-review/misses/poland-miss-review.csv')
+    reference=json.loads(REFERENCE.read_text())
+    if cfg['source_sha256']!=reference['source_sha256'] or not path.is_file():
+        return
+    left,right=cfg['interval']
+    table=pd.read_csv(path)
+    table=table[(table['Эхлэх секунд']>=left)&(table['Дуусах секунд']<=right)]
+    if table.empty:
+        return
+    with st.expander('Алдсан шидэлтийн эх дүрсийн шалгалт',expanded=True):
+        counted=int(table['Үр дүнгийн төлөв'].eq('Алдсан').sum())
+        st.caption(f'{counted} алдсан · {len(table)-counted} дахин нягтлах. Сонгосон хэсгүүдийн тойм.')
+        st.dataframe(table,hide_index=True,width='stretch')
+        st.download_button('Алдсан шидэлтийн бүртгэл татах',table.to_csv(index=False).encode('utf-8-sig'),
+                           file_name='poland-miss-review.csv')
+        evidence=table.set_index('Дугаар')
+        number=st.selectbox('Алдсан шидэлтийн бичлэг сонгох',list(evidence.index),
+            format_func=lambda n:f"{evidence.loc[n,'Эхлэх секунд']:g} сек · {evidence.loc[n,'Үр дүнгийн төлөв']}")
+        source=cfg['registration']['video_path']
+        if Path(source).is_file():
+            row=evidence.loc[number]
+            st.video(str(review_clip(source,max(left,float(row['Эхлэх секунд'])-1),
+                                    min(right,float(row['Дуусах секунд'])+1),
+                                    cache_dir='outputs/autonomous/clips')))
+        else:
+            st.info('Эх бичлэг энэ компьютерт олдсонгүй.')
+
+
 def shot_review(cfg, accepted):
     st.subheader(f"{cfg['registration']['team']} · Шидэлтийн зураг")
     left,right=cfg['interval']
@@ -101,8 +130,9 @@ def shot_review(cfg, accepted):
             domain=list(RESULTS.values()),range=['#1ccbb1','#ff7959','#b4aace'])),
         tooltip=[alt.Tooltip('time:Q',title='Эх бичлэгийн секунд'),
                  alt.Tooltip('zone:N',title='Бүс'),alt.Tooltip('type:N',title='Төрөл')]).add_params(pick)
-    response=st.altair_chart((floor+arc_floor+lane+seams+lines+label+markers).properties(width=600,height=round(vertical_extent*40)),key='reviewed-shot-chart',
-                              on_select='rerun',selection_mode='shot',width='content')
+    with st.container(width=700):
+        response=st.altair_chart((floor+arc_floor+lane+seams+lines+label+markers).properties(width=600,height=round(vertical_extent*40)),key='reviewed-shot-chart',
+                              on_select='rerun',selection_mode='shot',width='stretch')
     chosen=response.selection.get('shot',[])
     default_id=chosen[-1].get('id') if chosen else rows[0]['id']
     selected=st.selectbox('Бичлэгээр үзэх шидэлт',rows,
