@@ -73,6 +73,7 @@ def checkpoint(db,run,stage,unit,fn):
 def chunks(a,b,size):
     while a<b:
         end=min(a+size,b)
+        if b-end<.5:end=b  # fold a sub-0.5 s tail into this chunk: it may hold no decodable frame
         yield a,end
         a=end
 
