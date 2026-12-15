@@ -3,6 +3,7 @@ import math
 import time
 from pathlib import Path
 import cv2
+import numpy as np
 from .video import file_hash
 from .vision_provider import iter_frames
 from .jerseys import COLORS,kit_on_court
@@ -13,7 +14,7 @@ class Detector:
         self.sha256=sha256
         self.model=None
 
-    def segment(self,cap,start,end,game,hz=.5,imgsz=960):
+    def segment(self,cap,start,end,game,hz=.5,imgsz=960, *, project=None):
         if self.model is None:
             path=Path('yolo11n.pt')
             if not self.sha256 or not path.is_file() or file_hash(path)!=self.sha256:
@@ -38,12 +39,20 @@ class Detector:
             for part in ('inference','preprocess','postprocess'):
                 timings[part+'_ms']+=float(result.speed.get(part,0))
             hsv=cv2.cvtColor(img,cv2.COLOR_BGR2HSV)
+            matrix = project(cv2.resize(img, (960, 540)), meta['time_s']) if project else None
             for box in result.boxes:
                 xyxy=box.xyxy[0].tolist()
                 category=result.names[int(box.cls.item())]
                 kits=[side for side,color in game.get('kit_colors',{}).items() if color in COLORS and
                       category=='person' and kit_on_court(hsv,xyxy,color)]
-                observations.append(dict(meta,**{'class':category},xyxy=xyxy,kit_candidate=kits[0] if len(kits)==1 else 'unknown',
+                projection = {}
+                if matrix is not None and kits == ['team']:
+                    x, _, u, v = xyxy
+                    foot = [(x + u) * 480 / img.shape[1], v * 540 / img.shape[0]]
+                    xy = cv2.perspectiveTransform(np.float32([[foot]]), matrix)[0, 0]
+                    if 0 <= xy[0] <= 15 and 0 <= xy[1] <= 11:
+                        projection['court_xy'] = xy.tolist()
+                observations.append(dict(meta,**projection,**{'class':category},xyxy=xyxy,kit_candidate=kits[0] if len(kits)==1 else 'unknown',
                                     detector_score=float(box.conf.item()),track_id=int(box.id.item()) if box.id is not None else None))
         return dict(interval=[start,end],frames=sampled,objects=observations,timings=timings,wall_s=time.monotonic()-begin,
                     model_sha256=self.sha256,segment=start,imgsz=imgsz,sampling_hz=hz)

@@ -50,7 +50,10 @@ def missed_shot_review(cfg):
     table=table[(table['Эхлэх секунд']>=left)&(table['Дуусах секунд']<=right)]
     if table.empty:
         return
-    with st.expander('Алдсан шидэлтийн эх дүрсийн шалгалт',expanded=True):
+    misses=st.expander('Алдсан шидэлтийн эх дүрсийн шалгалт',on_change='rerun')
+    if not misses.open:
+        return
+    with misses:
         counted=int(table['Үр дүнгийн төлөв'].eq('Алдсан').sum())
         st.caption(f'{counted} алдсан · {len(table)-counted} дахин нягтлах. Сонгосон хэсгүүдийн тойм.')
         st.dataframe(table,hide_index=True,width='stretch')
@@ -69,24 +72,52 @@ def missed_shot_review(cfg):
             st.info('Эх бичлэг энэ компьютерт олдсонгүй.')
 
 
-def shot_review(cfg, accepted):
-    st.subheader(f"{cfg['registration']['team']} · Шидэлтийн зураг")
-    left,right=cfg['interval']
+def shot_review(cfg, accepted, run):
+
     rows=report_attempts(cfg,accepted)
     if not rows:
         st.info('Зурагт оруулах баталгаажсан шидэлт энэ шинжилгээнээс гараагүй.')
         return
     made=[r for r in rows if r['result']=='made']
-    st.caption(f"{len(made)} орсон шидэлт · {sum(r.get('points',0) for r in made)} оноо · {len(rows)} нийт бүртгэсэн оролдлого")
-    st.caption('Координат тогтоогоогүй шидэлтүүдийг талбайн доор харуулав. Хамрагдсан оролдлогын бүрэн байдал хэмжигдээгүй.')
-    st.caption(f"Талбайд байрлуулсан · {sum('court_xy' in r for r in rows)}/{len(rows)} оролдлого. Чөлөөт шидэлтүүд нэг цэгт давхцана.")
+    from .workspace_ui import metrics
+    from .deep_ui import deep_results
+    located=sum('court_xy' in r for r in rows)
+    metrics([('Оролдлого',len(rows)),('Орсон',len(made)),
+             ('Оноо',sum(r.get('points',0) for r in made)),('Байрлалтай',f'{located}/{len(rows)}')])
+    st.caption('Бүртгэгдсэн түүвэр · Бүх оролдлогын хамралт хэмжигдээгүй. Цэг сонгож эх бичлэгийг үзнэ үү.')
+    selection='selected-shot-'+run
+    chart_key='shot-chart-'+run
+    jumps=st.container()
+    chart,video=st.columns([1,1.12],gap='medium')
+    with chart:
+        draw_chart(rows,selection,chart_key)
+    with video:
+        by_id={r['id']:r for r in rows}
+        selected=st.selectbox('Шидэлтийн нотолгоо',list(by_id),key=selection,
+            format_func=lambda k:shot_label(by_id[k]))
+        show_video(cfg,by_id[selected])
+    deep_results(run,selected,selection,jumps)
+    with st.expander('Бүс × шидэлтийн төрөл'):
+        totals={}
+        for r in rows:
+            totals.setdefault((ZONES[r['zone']][0],TYPES[r['type']]),Counter())[r['result']]+=1
+        st.dataframe([{'Бүс':zone,'Шидэлтийн төрөл':kind,'Орсон':c['made'],
+                       'Нийт оролдлого':sum(c.values()),'Алдсан':c['missed'],
+                       'Тодорхойгүй':c['unknown']} for (zone,kind),c in sorted(totals.items())],
+                     hide_index=True,width='stretch')
+
+
+def shot_label(row):
+    t=row.get('position_frame_s',row['start'])
+    return f"{t:.2f} сек · {ZONES[row['zone']][0]} · {TYPES[row['type']]} · {RESULTS[row['result']]} · {row['id']}"
+
+
+def draw_chart(rows,selection,chart_key):
     offsets=Counter()
-    totals={}
     points=[]
     for row in rows:
         zone,x,y=ZONES[row['zone']]
         shot_type=TYPES[row['type']]
-        totals.setdefault((zone,shot_type),Counter())[row['result']]+=1
         location=row.get('court_xy')
         if location:
             x,y=location
@@ -95,7 +126,7 @@ def shot_review(cfg, accepted):
             offsets['unlocated']+=1
             x,y=5+(index%12)*.72,11.85+(index//12)*.63
         points.append(dict(id=row['id'],x=x,y=y,zone=zone,type=shot_type,
-                           result=RESULTS[row['result']],time=row['start']))
+                           result=RESULTS[row['result']],time=row.get('position_frame_s',row['start'])))
     arc=[(7.5+6.75*math.cos(math.radians(i)),1.575+6.75*math.sin(math.radians(i)))
          for i in range(10,171,2)]
     guides=[
@@ -123,25 +154,39 @@ def shot_review(cfg, accepted):
     label=alt.Chart(pd.DataFrame([{'x':.4,'y':12.15,'text':'КООРДИНАТ ДУТУУ'}])).mark_text(
         align='left',color='#91a9b5',fontSize=10).encode(x=x,y=y,text='text:N')
     lines=alt.Chart(court).mark_line(color='#edf5f6',strokeWidth=1.45).encode(x=x,y=y,detail='line:N',order='step:Q')
+    selected=st.session_state.get(selection,rows[0]['id'])
     pick=alt.selection_point(name='shot',fields=['id'],toggle=False)
     markers=alt.Chart(pd.DataFrame(points)).mark_point(size=175,filled=True,opacity=1,stroke='#152a33',strokeWidth=1.4).encode(
-        x=x,y=y,shape=alt.Shape('result:N',title='Үр дүн',scale=alt.Scale(domain=list(RESULTS.values()),range=['circle','cross','diamond'])),
+        x=x,y=y,stroke=alt.condition(alt.datum.id==selected,alt.value('#ffffff'),alt.value('#152a33')),
+        size=alt.condition(alt.datum.id==selected,alt.value(285),alt.value(160)),shape=alt.Shape('result:N',title='Үр дүн',scale=alt.Scale(domain=list(RESULTS.values()),range=['circle','cross','diamond'])),
         color=alt.Color('result:N',title='Үр дүн',scale=alt.Scale(
             domain=list(RESULTS.values()),range=['#1ccbb1','#ff7959','#b4aace'])),
         tooltip=[alt.Tooltip('time:Q',title='Эх бичлэгийн секунд'),
                  alt.Tooltip('zone:N',title='Бүс'),alt.Tooltip('type:N',title='Төрөл')]).add_params(pick)
-    with st.container(width=700):
-        response=st.altair_chart((floor+arc_floor+lane+seams+lines+label+markers).properties(width=600,height=round(vertical_extent*40)),key='reviewed-shot-chart',
-                              on_select='rerun',selection_mode='shot',width='stretch')
-    chosen=response.selection.get('shot',[])
-    default_id=chosen[-1].get('id') if chosen else rows[0]['id']
-    selected=st.selectbox('Бичлэгээр үзэх шидэлт',rows,
-                          index=next((i for i,r in enumerate(rows) if r['id']==default_id),0),
-                          key=f"shot-video-{cfg['source_sha256']}-{default_id}",
-                          format_func=lambda r:f"{r['start']:g} сек · {TYPES[r['type']]} · {RESULTS[r['result']]}")
+    def pick_shot():
+        chosen=st.session_state[chart_key]['selection'].get('shot',[])
+        if chosen and chosen[-1].get('id') in {r['id'] for r in rows}:
+            st.session_state[selection]=chosen[-1]['id']
+
+    st.altair_chart((floor+arc_floor+lane+seams+lines+label+markers)
+                     .properties(height=380).configure_legend(orient='bottom'),
+                     key=chart_key,on_select=pick_shot,selection_mode='shot',width='stretch')
+    st.caption('Байрлалгүй оролдлогыг доор харуулав. Чөлөөт шидэлтүүд нэг цэгт давхцана.')
+
+
+def show_video(cfg,selected):
+    left,right=cfg['interval']
     t=selected['start']
     start=selected.get('evidence_start',t-3)
     end=selected.get('evidence_end',selected.get('end',t)+4)
+    source=cfg['registration']['video_path']
+    if Path(source).is_file():
+        try:
+            st.video(str(review_clip(source,max(left,start),min(right,end),cache_dir='outputs/autonomous/clips')))
+        except (OSError,ValueError) as exc:
+            st.warning(str(exc))
+    else:
+        st.info('Эх бичлэг энэ компьютерт олдсонгүй.')
     if selected.get('time_kind')=='evidence_interval':
         st.caption(f'{start:g}–{end:g} сек · шидэлтийн агшин энэ интервалд байна')
     if selected.get('court_xy'):
@@ -154,15 +199,4 @@ def shot_review(cfg, accepted):
     if selected.get('note'):
         with st.expander('Эх дүрсийн тэмдэглэл'):
             st.write(selected['note'])
-    source=cfg['registration']['video_path']
-    st.caption(f"{t:g} сек · {ZONES[selected['zone']][0]} · {TYPES[selected['type']]} · {selected['source']}")
-    if Path(source).is_file():
-        st.video(str(review_clip(source,max(left,start),min(right,end),
-                                 cache_dir='outputs/autonomous/clips')))
-    else:
-        st.info('Эх бичлэг энэ компьютерт олдсонгүй.')
-    st.subheader('Бүс × шидэлтийн төрөл')
-    st.dataframe([{'Бүс':zone,'Шидэлтийн төрөл':kind,'Орсон':c['made'],
-                   'Нийт оролдлого':sum(c.values()),'Алдсан':c['missed'],
-                   'Тодорхойгүй':c['unknown']} for (zone,kind),c in sorted(totals.items())],
-                 hide_index=True)
+    st.caption(f"Бүртгэлийн хугацаа {t:g} сек · {selected['source']}")

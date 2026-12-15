@@ -9,9 +9,10 @@ from basket3x3.generation import DB,bundle,connect,records,register
 from basket3x3.autonomous import start
 from basket3x3.video import review_clip,inspect_video
 from basket3x3.vision_provider import model_info
-from basket3x3.workspace_ui import page_header,progress_stage,state
+from basket3x3.workspace_ui import metrics,page_header,progress_stage,state,workspace_style
 
 st.set_page_config(page_title='Mongolia 3×3 · Match analysis',layout='wide')
+workspace_style()
 
 
 def launch_worker(path, key):
@@ -25,13 +26,25 @@ def launch_worker(path, key):
 
 def show_movement(db,run,cfg,left,accepted):
     import pandas as pd
-    from basket3x3.coaching_ui import coaching_review
-    coaching_review(cfg,accepted,db,run)
+    from basket3x3.coaching_ui import coaching_review,pressure_review,scored_attacks
+    from basket3x3.shot_chart_ui import report_attempts
+    mode=st.segmented_control('Довтолгооны шинжилгээ',
+        ['Байрлал','Хөдөлгөөн','Шахалт','Довтолгооны бичлэг'],default='Байрлал',required=True)
+    shots=report_attempts(cfg,accepted)
+    if mode=='Байрлал':
+        coaching_review(cfg,shots)
+        return
+    if mode=='Шахалт':
+        pressure_review(cfg,shots)
+        return
+    if mode=='Довтолгооны бичлэг':
+        from basket3x3.spatial_ui import spatial_review
+        scored_attacks(db,run,cfg,shots)
+        spatial_review(db,run,cfg,left)
+        return
     from basket3x3.attack_video import attacks
     if attacks(cfg):
-        from basket3x3.spatial_ui import movement_review,spatial_review
-        st.subheader('Монголын довтолгооны tracking бичлэг')
-        spatial_review(db,run,cfg,left)
+        from basket3x3.spatial_ui import movement_review
         movement_review(cfg)
     else:
         blocks=records(db,run,'objects')
@@ -52,8 +65,8 @@ def show_movement(db,run,cfg,left,accepted):
             st.info('Энэ бичлэгийн tracking кадрууд хараахан бэлэн болоогүй.')
 
 def main(db,path):
-    st.sidebar.title('Mongolia 3×3')
-    st.sidebar.caption('Basketball video analysis')
+    st.sidebar.subheader('Mongolia 3×3')
+    st.sidebar.caption('ТОГЛОЛТЫН ВИДЕО ШИНЖИЛГЭЭ')
     page=st.sidebar.radio('Workspace',['Matches','Analyze','Results','Analytics','Dataset'],key='workspace')
     matches={r[0]:json.loads(r[1]) for r in db.execute('select id,metadata from matches')}
     if page=='Matches':
@@ -75,7 +88,11 @@ def main(db,path):
                                  kit_colors=dict(team=home,opponent=away),roster=roster.splitlines()))
                     st.rerun()
     if not matches:st.info('Register a match to start analysis.');return
-    gid=st.sidebar.selectbox('Match',list(matches),format_func=lambda k:matches[k]['title'])
+    st.sidebar.divider()
+    def match_name(k):
+        game=matches[k]
+        return f"{game['team']} · {game['opponent']} · {game['title']}"
+    gid=st.sidebar.selectbox('Match',list(matches),format_func=match_name)
     game=matches[gid]
     rows=db.execute('select * from runs where match_id=? order by rowid desc',(gid,)).fetchall()
     if page=='Matches':
@@ -105,7 +122,8 @@ def main(db,path):
                 values=validate_layout(json.loads(raw))
                 with db:db.execute("update matches set metadata=json_set(metadata,'$.scoreboard_layout',json(?)) where id=?",(json.dumps(values),gid))
                 st.rerun()
-        st.dataframe([{'Generation':r['id'],'Status':r['status'],'Created':r['created']} for r in rows],hide_index=True)
+        with st.expander('Шинжилгээний түүх'):
+            st.dataframe([{'Generation':r['id'],'Status':r['status'],'Created':r['created']} for r in rows],hide_index=True)
         return
     if page=='Analytics':
         # Prefer the newest finalized full-match report over a later short experiment.
@@ -119,33 +137,45 @@ def main(db,path):
     row=next((r for r in rows if r['id']==run),None)
     page_header(page,game,row)
     if page=='Analyze':
-        model=st.text_input('Local vision model',os.environ.get('BASKET3X3_MODEL','qwen3-vl:2b-instruct'))
+        mode=st.segmented_control('Шинжилгээний хүрээ',['Бүтэн тоглолт','Орсон шидэлтүүд'],default='Бүтэн тоглолт',required=True)
+        with st.expander('Загвар сонгох'):
+            model=st.text_input('Local vision model',os.environ.get('BASKET3X3_MODEL','qwen3-vl:2b-instruct'))
         try:
-            digest=model_info(model)['digest'][:12]
+            digest=model_info(model)['digest']
         except ValueError as exc:
             digest=None
             st.warning(str(exc))
-        with st.expander('Technical diagnostics'):
+        with st.expander('Төхөөрөмжийн төлөв'):
             from basket3x3.hardware import preflight
-            if digest:st.caption('Model digest '+digest)
+            if digest:st.caption('Model digest '+digest[:12])
             st.json(preflight())
+        if mode=='Орсон шидэлтүүд':
+            if not row:
+                st.info('Эхлээд тоглолтын шинжилгээ сонгоно уу.')
+                return
+            from basket3x3.deep_ui import deep_controls
+            deep_controls(db, run, model, digest)
+            return
+        st.subheader('Full analysis')
         with st.expander('Analysis settings'):
             budget=st.number_input('Maximum targeted passes per disputed event',0,3,3)
             new=st.checkbox('Start a new generation')
             subset=st.checkbox('Analyze selected original interval')
             interval=(st.number_input('Start (s)',min_value=0.),st.number_input('End (s)',min_value=0.,value=16.)) if subset else None
-        launch=st.button('Run Full Analysis' if not subset else 'Run interval analysis',type='primary')
-        resume=row and st.button('Resume or retry generation',disabled=row['status'] in ('complete','cancelled'))
+        start_col,resume_col=st.columns(2)
+        launch=start_col.button('Run Full Analysis' if not subset else 'Run interval analysis',type='primary')
+        resume=row and resume_col.button('Resume or retry generation',disabled=row['status'] in ('complete','cancelled'))
         if launch or resume:
             key=start(db,gid,interval,model,budget,new) if launch else run
             launch_worker(path,key)
         st.caption('Үр дүн хадгалагдах тусам Analytics дээр шинэчлэгдэнэ.')
         if row:
-            for action,new_status in [('Pause','paused'),('Cancel','cancelled')]:
-                if st.button(action,disabled=row['status'] in ('cancelled','complete')):
+            pause,cancel,refresh=st.columns(3)
+            for column, action,new_status in [(pause,'Pause','paused'),(cancel,'Cancel','cancelled')]:
+                if column.button(action,disabled=row['status'] in ('cancelled','complete')):
                     with db:db.execute('update runs set status=? where id=?',(new_status,run))
                     st.rerun()
-            st.button('Refresh progress')
+            refresh.button('Refresh progress')
             from basket3x3.summary import summary
             totals=summary(db,run)
             with st.expander('Model usage and saved checkpoints'):
@@ -157,8 +187,8 @@ def main(db,path):
             for stage,label in [('scenes','Camera analysis'),('objects','Object detection'),
                                 ('scoreboard','Scoreboard reading'),('primary','Model observations'),
                                 ('reviewer','Automated review')]:
-                metrics=totals['stages'].get(stage,{})
-                progress_stage(label,metrics.get('covered_s',0),extent,row['status'],'source seconds')
+                stage_data=totals['stages'].get(stage,{})
+                progress_stage(label,stage_data.get('covered_s',0),extent,row['status'],'source seconds')
             stages=totals['stages']
             reviewer=stages.get('reviewer',{})
             if reviewer.get('covered_s',0)>=extent-0.000001 and reviewer.get('checkpoints'):
@@ -185,7 +215,7 @@ def main(db,path):
             with st.expander('Unresolved source intervals'):st.dataframe(bad,hide_index=True)
         counts={name:sum(e['status']==name.lower() for e in events) for name in ('Unresolved','Excluded','Rejected')}
         counts['Accepted']=len(accepted)
-        st.caption(' · '.join(f'{name} {count}' for name,count in counts.items()))
+        metrics(list(counts.items()))
         status=st.radio('Event status',list(counts),horizontal=True,key='event-status-'+run)
         visible=accepted if status=='Accepted' else [e for e in events if e['status']==status.lower()]
 
@@ -254,18 +284,18 @@ def main(db,path):
         from basket3x3.scoreboard import scoring_candidates
         cfg=json.loads(row['config'])
         left,right=cfg['interval']
-        samples=sorted((sample for block in records(db,run,'scoreboard') for sample in block['samples']),key=lambda s:s['video_s'])
-        st.caption(f"Source interval {left:.1f}–{right:.1f} s")
         section=st.radio('Analytics section',['Match overview','Shooting','Movement & coaching'],
-                         horizontal=True,key='analytics-section')
+                         horizontal=True,key='analytics-section', label_visibility='collapsed')
         if section=='Shooting':
             from basket3x3.shot_chart_ui import missed_shot_review,shot_review
+            shot_review(cfg,accepted,run)
             missed_shot_review(cfg)
-            shot_review(cfg,accepted)
             return
         if section=='Movement & coaching':
             show_movement(db,run,cfg,left,accepted)
             return
+        samples=sorted((sample for block in records(db,run,'scoreboard') for sample in block['samples']),key=lambda s:s['video_s'])
+        st.caption(f"Source interval {left:.1f}–{right:.1f} s")
         changes=[]
         readings=[]
         columns=st.columns(2)
@@ -279,7 +309,7 @@ def main(db,path):
                     readings.append({'Эх бичлэг (сек)':sample['video_s'],'Оноо':value,'Баг':team})
                     if value==previous:last=value
                 previous=value
-            column.metric(team,'—' if last is None else last)
+            column.metric(team,'—' if last is None else last,border=True)
             column.caption(f'Сүүлийн тогтвортой оноо · {seen}/{len(samples)} уншилт')
             for change in scoring_candidates(samples,field):
                 changes.append(dict(change,team=team))
@@ -316,15 +346,18 @@ def main(db,path):
                            'Алдсан шидэлтийг автоматаар батлах дүрэм одоогоор байхгүй.')
         if accepted:st.dataframe([e['accepted_fields'] for e in accepted],hide_index=True)
     else:
-        st.subheader('Analysis evidence')
-        st.write('The JSON contains generation metadata, accepted and unresolved observations, raw evidence and decisions.')
-        st.download_button('Download generation evidence',json.dumps(bundle(db,run)),file_name=run+'.json')
-        st.subheader('Object detection proposals')
-        st.caption('YOLO export contains proposed boxes and track IDs. These are pseudo-labels. Use a shared match group for alternate broadcasts to keep them in the same split.')
-        group=st.text_input('Underlying match group for all broadcast copies')
-        if st.button('Export YOLO proposals',disabled=not group):
-            from basket3x3.dataset import export_yolo
-            st.success(export_yolo(db,run,group,Path('outputs/autonomous/datasets')/run))
+        exports,boxes=st.columns(2,gap='large')
+        with exports.container(border=True):
+            st.subheader('Analysis evidence')
+            st.write('The JSON contains generation metadata, accepted and unresolved observations, raw evidence and decisions.')
+            st.download_button('Download generation evidence',json.dumps(bundle(db,run)),file_name=run+'.json')
+        with boxes.container(border=True):
+            st.subheader('Object detection proposals')
+            st.caption('YOLO export contains proposed boxes and track IDs. These are pseudo-labels. Use a shared match group for alternate broadcasts to keep them in the same split.')
+            group=st.text_input('Underlying match group for all broadcast copies')
+            if st.button('Export YOLO proposals',disabled=not group):
+                from basket3x3.dataset import export_yolo
+                st.success(export_yolo(db,run,group,Path('outputs/autonomous/datasets')/run))
 
 
 path=Path(os.environ.get('BASKET3X3_AUTONOMOUS_DB',DB))

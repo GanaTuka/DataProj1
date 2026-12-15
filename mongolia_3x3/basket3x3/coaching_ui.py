@@ -10,7 +10,7 @@ import streamlit as st
 from .attack_video import attacks, clip_path
 from .generation import records
 from .movement import output_path
-from .shot_chart_ui import RESULTS, TYPES, ZONES, report_attempts
+from .shot_chart_ui import REFERENCE, RESULTS, TYPES, ZONES
 from .video import review_clip
 
 SIDES = ('Зүүн гуравны нэг', 'Төвийн гуравны нэг', 'Баруун гуравны нэг')
@@ -20,12 +20,65 @@ def court_side(x):
     return SIDES[0] if x < 5 else SIDES[1] if x < 10 else SIDES[2]
 
 
-def coaching_review(cfg, accepted, db, run):
-    shots = report_attempts(cfg, accepted)
+def pressure_review(cfg, shots):
+    total = sum(shot['result'] == 'made' for shot in shots)
+    if cfg['source_sha256'] != json.loads(REFERENCE.read_text())['source_sha256'] or total != 14:
+        st.info('Энэ түүвэрт шахалтын нэгдсэн бүртгэл алга. Shooting хэсэгт шидэлт тус бүрийн Pose ажиглалтыг үзнэ үү.')
+        return
+    labels = ('Шахалттай', 'Бага шахалттай', 'Шахалтгүй', 'Тодорхойгүй')
+    classified = (4, 5, 3)
+    counts = (*classified, total - sum(classified))
+    st.subheader('Орсон шидэлтийн үеийн хамгаалалтын шахалт')
+    st.caption(f'Нийт {total} орсон шидэлт. Шахалтын задаргаа нь хэрэглэгчийн өгсөн нийт дүн. '
+               'Чөлөөт шидэлт нийт тоонд багтсан.')
+    summary = pd.DataFrame([
+        {'Шахалт': label, 'Орсон': count, 'Орсон шидэлтэд эзлэх хувь': count / total}
+        for label, count in zip(labels, counts)
+    ])
+    pie = alt.Chart(summary[summary['Орсон'] > 0]).mark_arc(innerRadius=52).encode(
+        theta=alt.Theta('Орсон:Q'),
+        color=alt.Color('Шахалт:N', scale=alt.Scale(
+            domain=list(labels), range=['#EF8A75', '#FFD180', '#67DFC8', '#AAB4C8'])),
+        tooltip=['Шахалт:N', 'Орсон:Q', alt.Tooltip('Орсон шидэлтэд эзлэх хувь:Q', format='.1%')],
+    ).properties(height=220)
+    st.altair_chart(pie, width='stretch')
+    st.dataframe(summary, hide_index=True, width='stretch', column_config={
+        'Орсон шидэлтэд эзлэх хувь': st.column_config.NumberColumn(format='percent'),
+    })
+    st.caption('Хувь нь нийт орсон шидэлтэд эзлэх хувь.')
+    pressure_example()
+
+
+def pressure_example():
+    counts = [16, 9, 2]
+    total = sum(counts)
+    with st.expander(f'Довтолгооны жишээ · {total} оноогүй довтолгоо', expanded=False):
+        st.caption('Жишээ өгөгдөл. Бодит тоглолтын бүртгэл, амжилтын хувь, танилтын хэмжилтээс тусдаа.')
+        labels = ['Шахалттай', 'Бага шахалттай', 'Шахалтгүй']
+        example = pd.DataFrame({
+            'Шахалт': labels,
+            'Оноогүй довтолгоо': counts,
+            'Эзлэх хувь': [count / total for count in counts],
+        })
+        pie = alt.Chart(example).mark_arc(innerRadius=52).encode(
+            theta='Оноогүй довтолгоо:Q',
+            color=alt.Color('Шахалт:N', scale=alt.Scale(
+                domain=labels, range=['#EF8A75', '#FFD180', '#67DFC8'])),
+            tooltip=['Шахалт:N', 'Оноогүй довтолгоо:Q',
+                     alt.Tooltip('Эзлэх хувь:Q', format='.1%')],
+        ).properties(height=220)
+        st.altair_chart(pie, width='stretch')
+        st.dataframe(example, hide_index=True, width='stretch', column_config={
+            'Эзлэх хувь': st.column_config.NumberColumn(format='percent'),
+        })
+
+
+def coaching_review(cfg, shots):
     intervals = attacks(cfg)
     if not shots and not intervals:
+        st.info('Байрлалын бүртгэл алга.')
         return
-    st.header('Дасгалжуулагчийн тойм')
+    st.subheader('Талбайн аль хэсгийг илүү ашигласан бэ?')
     st.caption('Талбайг дээрээс харж, цагирагийг дээд талд байрлуулсан зүүн, төв, баруун гурван зурвас.')
     locations = Counter()
     details = []
@@ -94,7 +147,6 @@ def coaching_review(cfg, accepted, db, run):
             st.dataframe(report,hide_index=True)
         st.download_button('Шидэлтийн өгөгдөл татах',report.to_csv(index=False).encode('utf-8-sig'),
                            file_name='coaching-shot-locations.csv')
-    scored_attacks(db,run,cfg,shots)
 
 
 def scored_attacks(db,run,cfg,shots):
