@@ -1,6 +1,7 @@
 """Render selected-team tracking on each decoded frame of reviewed attacks."""
 import argparse
 import json
+from itertools import combinations
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ def clip_path(cfg, a, b):
     return Path('outputs/autonomous/attacks') / cfg['source_sha256'] / f'{a:g}-{b:g}.mp4'
 
 
-def build(cfg):
+def build(cfg, intervals=None):
     from ultralytics import YOLO
 
     source = cfg['registration']['video_path']
@@ -39,7 +40,7 @@ def build(cfg):
         fps = cap.get(cv2.CAP_PROP_FPS)
         if fps <= 0:
             raise ValueError('Cannot read source frame rate')
-        for a,b in attacks(cfg):
+        for a,b in attacks(cfg) if intervals is None else intervals:
             output = clip_path(cfg,a,b)
             if output.is_file():
                 continue
@@ -64,8 +65,9 @@ def build(cfg):
                         if pts<a:
                             continue
                         result=model.track(img,classes=[0],imgsz=960,conf=.15,verbose=False,
-                                           persist=True,tracker='bytetrack.yaml')[0]
+                                           persist=True,tracker='bytetrack.yaml',**({'device':'cpu'} if intervals is not None else {}))[0]
                         hsv=cv2.cvtColor(img,cv2.COLOR_BGR2HSV)
+                        visible=[]
                         for box in result.boxes:
                             bounds=box.xyxy[0].tolist()
                             if not kit_on_court(hsv,bounds,color):
@@ -73,7 +75,13 @@ def build(cfg):
                             x,y,u,v=map(round,bounds)
                             cv2.rectangle(img,(x,y),(u,v),(220,140,35),3)
                             if box.id is not None:
+                                visible.append(((x+u)//2,v))
                                 cv2.putText(img,f'T{int(box.id.item())}',(x,max(24,y-5)),0,.85,(255,200,70),2)
+                        if intervals is not None and 2<=len(visible)<=3:
+                            for first,second in combinations(visible,2):
+                                cv2.line(img,first,second,(245,205,85),3,cv2.LINE_AA)
+                            for foot in visible:
+                                cv2.circle(img,foot,7,(245,205,85),-1,cv2.LINE_AA)
                         cv2.putText(img,f'{pts:.2f} s',(30,55),0,1.3,(0,235,255),3)
                         proc.stdin.write(cv2.resize(img,(960,540)).tobytes())
                         count+=1

@@ -1,6 +1,15 @@
 [theme]
 base = "dark"
-primaryColor = "#56c9bd"
-backgroundColor = "#101820"
-secondaryBackgroundColor = "#1d2b37"
-textColor = "#edf4f6"
+primaryColor = "#67DFC8"
+backgroundColor = "#0C121B"
+secondaryBackgroundColor = "#182433"
+textColor = "#F0F5FA"
+borderColor = "#39495B"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+font = "sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#111B28"
+secondaryBackgroundColor = "#202F40"

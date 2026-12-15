@@ -24,8 +24,6 @@ def movement_review(cfg):
     from io import BytesIO
 
     import numpy as np
-    from matplotlib.figure import Figure
-    from matplotlib.patches import Arc, Circle, Rectangle
 
     from .movement import MADE_ATTACK,SOURCE,output_path
     from .attack_video import attacks
@@ -67,16 +65,7 @@ def movement_review(cfg):
     if made:
         st.write('**72.3–89.5 сек · Монгол 0 → 1**')
         st.caption('Эх дүрсийн тоймоор авсан ойролцоо интервал. Монгол бөмбөг авснаас эхэлж, цагирагт ойр довтолгоогоор оноо авсан.')
-    counts,_,_=np.histogram2d(y,x,bins=(22,30),range=((0,11),(0,15)))
-    figure=Figure(figsize=(12,8),layout='constrained')
-    ax=figure.subplots()
-    ax.set_facecolor('#172332')
-    colored=ax.imshow(np.ma.masked_equal(counts,0),extent=(0,15,11,0),cmap='PuBuGn' if made else 'YlOrRd',origin='upper')
-    ax.add_patch(Rectangle((0,0),15,11,fill=False,edgecolor='white'))
-    ax.add_patch(Rectangle((5.05,0),4.9,5.8,fill=False,edgecolor='white'))
-    ax.add_patch(Circle((7.5,1.575),.225,fill=False,edgecolor='white'))
-    ax.add_patch(Arc((7.5,1.575),13.5,13.5,theta1=-6,theta2=186,color='white'))
-    ax.set(xlim=(0,15),ylim=(11,0),xticks=[],yticks=[],aspect='equal')
+    figure, ax, counts = plot_court(x, y, made)
     if tracks and st.checkbox('Хөдөлгөөний зам харуулах', value=True):
         for track in tracks:
             rows=points[points[:,3]==track]
@@ -88,7 +77,6 @@ def movement_review(cfg):
                 ax.scatter(*rows[0,1:3],marker='o',facecolors='none',edgecolors='white',s=26)
                 ax.scatter(*rows[-1,1:3],marker='x',color='#ffae45',s=30)
             ax.annotate(f'T{track}',rows[-1,1:3],color='white',fontsize=9)
-    figure.colorbar(colored,ax=ax,label='Tracking ажиглалт / 0.5 × 0.5 м')
     if made:ax.set_title('○ Track эхэлсэн цэг     × Track дууссан цэг')
     image=BytesIO()
     figure.savefig(image,format='png',dpi=150)
@@ -96,3 +84,27 @@ def movement_review(cfg):
     row,col=np.unravel_index(counts.argmax(),counts.shape)
     st.write(f'Хамгийн олон ажиглалттай бүс · зүүн талаас {col/2:g}–{(col+1)/2:g} м, цагирагтай суурь шугамаас {row/2:g}–{(row+1)/2:g} м · {int(counts[row,col])} ажиглалт')
     st.caption('Талбайн шугамыг гараар ойролцоогоор тааруулсан туршилт. Өнгө нь байрлалын давтамжийг харуулна. T дугаар нь тухайн хэсгийн түр ID. Зам нь дараалсан, харагдсан цэгүүдийг холбодог.')
+
+def plot_court(x, y, made):
+    import numpy as np
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Arc, Circle, Rectangle
+
+    counts,_,_=np.histogram2d(y,x,bins=(22,30),range=((0,11),(0,15)))
+    figure=Figure(figsize=(12,8),layout='constrained')
+    ax=figure.subplots()
+    ax.set_facecolor('#172332')
+    colored=ax.imshow(np.ma.masked_equal(counts,0),extent=(0,15,11,0),cmap='PuBuGn' if made else 'YlOrRd',origin='upper')
+    ax.add_patch(Rectangle((0,0),15,11,fill=False,edgecolor='white'))
+    ax.add_patch(Rectangle((5.05,0),4.9,5.8,fill=False,edgecolor='white'))
+    ax.add_patch(Circle((7.5,1.575),.225,fill=False,edgecolor='white'))
+    ax.add_patch(Arc((7.5,1.575),13.5,13.5,theta1=-6,theta2=186,color='white'))
+    ax.set(xlim=(0,15),ylim=(11,0),xticks=[],yticks=[],aspect='equal')
+    figure.colorbar(colored,ax=ax,label='Tracking ажиглалт / 0.5 × 0.5 м')
+    return figure, ax, counts
+
+
+def court_heatmap(points):
+    x, y = zip(*points)
+    figure, _, _ = plot_court(x, y, True)
+    st.pyplot(figure)
